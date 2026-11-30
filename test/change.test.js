@@ -99,6 +99,14 @@ const tests = {
     assert.ok(r.notes.some((n) => /but not both/.test(n)));
   },
 
+  'time before the sheets is taken to have met the rules, without a note for each period'() {
+    const slots = record([[6, 11, 'W'], [11.5, 16, 'W']]).slice(0, day(3));
+    const r = check(slots, 'standard-solo');
+    assert.deepEqual(r.notes, []);
+    assert.deepEqual(ids(r), []);
+    assert.ok(r.unchecked.length > 0);
+  },
+
   'the planner uses the option of the sheet it starts on'() {
     const slots = record([[6, 11, 'W'], [11.5, 16, 'W']]);
     const segs = segments(['standard-solo', 'bfm-solo', 'bfm-solo', 'bfm-solo', 'bfm-solo', 'bfm-solo']);

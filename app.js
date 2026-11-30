@@ -1762,6 +1762,11 @@
       }
     }
     parts.push(el('p', 'facts', facts.join(' ')));
+    // Time before the sheets that wasn't entered is taken to have met the rules: one short line.
+    const noPrior = priorRules().length && !Object.keys(prior).length;
+    if (result.unchecked.length || noPrior) {
+      parts.push(el('p', 'facts assumed', 'Work and rest before these sheets haven\'t been entered, so they\'re taken to have met the rules. To check the longer periods in full, enter them under "Work before these sheets".'));
+    }
     if (result.notes.length) {
       const notes = el('ul', 'notes');
       notes.append(...result.notes.map((n) => el('li', null, n)));
