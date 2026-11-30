@@ -368,7 +368,7 @@
     const n = slots.length;
     const fmtTime = opts.fmtTime || defaultTime;
     const work = slots.map((v) => v === 'W');
-    const result = { ruleset: RULESETS[rulesetId], breaches: [], notes: [], longNight: new Set(), knownEnd: 0, changes: [] };
+    const result = { ruleset: RULESETS[rulesetId], breaches: [], notes: [], unchecked: [], longNight: new Set(), knownEnd: 0, changes: [] };
     for (let i = n - 1; i >= 0; i--) {
       if (slots[i] != null) {
         result.knownEnd = i + 1;
@@ -392,6 +392,7 @@
           breaches: r.breaches.map((b) => ({ ...b, start: shift(b.start), end: shift(b.end), slots: b.slots.map(shift) })),
           // Notes about records before the sheets don't apply after a reset rest break.
           notes: base > 0 ? [] : r.notes,
+          unchecked: base > 0 ? [] : r.unchecked,
           longNight: [...r.longNight].map(shift),
         });
       }
@@ -443,6 +444,7 @@
       }
       for (const i of run.longNight) if (i >= seg.from && i < seg.to) result.longNight.add(i);
       for (const note of run.notes) notes.add(`${rs.name} — ${note}`);
+      for (const label of run.unchecked) if (!result.unchecked.includes(label)) result.unchecked.push(label);
     });
     const ids = new Set(segments.map((g) => g.rulesetId));
     if (ids.has('standard-solo') && ids.has('standard-bus')) {
@@ -482,7 +484,7 @@
       if (forRequirement) return statRuns;
       return rule.relevantRest > 1 || rule.relevantNight ? statRuns : restRuns;
     }
-    const result = { ruleset, breaches: [], notes: [], longNight: new Set(), knownEnd };
+    const result = { ruleset, breaches: [], notes: [], unchecked: [], longNight: new Set(), knownEnd };
     if (!work.some(Boolean) && !Object.keys(prior).length && !Object.keys(history).length) return result;
 
     if (ruleset.rules.some((r) => r.maxLongNight != null)) {
@@ -674,9 +676,9 @@
 
       const needsFullPeriod = rule.restBlocks || rule.restInBlocks || rule.nightRests;
       if (rule.period && needsFullPeriod && rule.period > knownEnd && !historyUsed.has(rule.id)) {
-        result.notes.push(
-          `${label}: the rest requirement (${rule.restText}) needs ${formatPeriod(rule.period)} of records or your answers under "Rest before these sheets", so only the work limit is checked.`
-        );
+        // Without records or answers for before the sheets, that time is taken to have met the
+        // rules. The app mentions it once rather than listing every period.
+        result.unchecked.push(label);
       }
     }
 
