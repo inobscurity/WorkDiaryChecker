@@ -75,7 +75,50 @@
     return {
       rego: '', diaryNo: '', zone: '', checkTime: '', comments: '',
       twoUp: '', twoUpLicence: '', twoUpIssued: '', twoUpDiary: '', twoUpOption: '',
+      // The work option for this sheet, or '' to carry on with the one before.
+      option: '',
     };
+  }
+
+  // The work option in force on a page: its own, or the one carried on from the sheet before,
+  // starting from the work option at the top.
+  function optionFor(p) {
+    let id = state.ruleset;
+    for (let k = 0; k <= p && k < state.pages.length; k++) {
+      // A hidden day before plays no part.
+      if (k < FIRST && !state.showDayBefore) continue;
+      if (RULESETS[state.pages[k].option]) id = state.pages[k].option;
+    }
+    return id;
+  }
+
+  // Runs of sheets on the same work option, for the checks.
+  function optionSegments() {
+    const out = [];
+    const pages = recordEnd() / SLOTS_PER_DAY;
+    for (let p = 0; p < pages; p++) {
+      // A hidden day before is all rest; it goes with the first sheet so it adds no change.
+      const id = p < FIRST && !state.showDayBefore ? optionFor(FIRST) : optionFor(p);
+      const last = out[out.length - 1];
+      if (last && last.rulesetId === id) last.to = (p + 1) * SLOTS_PER_DAY;
+      else out.push({ from: p * SLOTS_PER_DAY, to: (p + 1) * SLOTS_PER_DAY, rulesetId: id });
+    }
+    return out;
+  }
+
+  function mixedOptions() {
+    return optionSegments().some((g) => g.rulesetId !== state.ruleset);
+  }
+
+  // The work option for the totals and answers about before the sheets: the first sheet counted.
+  function startRuleset() {
+    return optionFor(firstCounted());
+  }
+
+  // "under Standard Hours — solo driver", or the options used when the sheets differ.
+  function underText() {
+    const ids = [...new Set(optionSegments().map((g) => g.rulesetId))];
+    return ids.length === 1 ? `under ${RULESETS[ids[0]].name}` : `across ${ids.length} work options`;
   }
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -161,6 +204,7 @@
         page.zone = oneOf(page.zone, ZONES);
         page.twoUpIssued = oneOf(page.twoUpIssued, ZONES);
         page.twoUpOption = oneOf(page.twoUpOption, TWO_UP_OPTIONS);
+        page.option = RULESETS[page.option] ? page.option : '';
         return page;
       });
     }
@@ -722,7 +766,7 @@
     WEEKDAYS.forEach((d, k) => days.append(el('span', `ps-dayname${k === date.getDay() ? ' on' : ''}`, d)));
     day.append(days);
     const hours = el('div', 'pf pf-hours');
-    hours.append(el('span', 'pf-label', 'Driver Hours Option'), printBoxes(HOURS_OPTIONS, (v) => RULESETS[state.ruleset].option === v, 'pb-hours'));
+    hours.append(el('span', 'pf-label', 'Driver Hours Option'), printBoxes(HOURS_OPTIONS, (v) => RULESETS[optionFor(p)].option === v, 'pb-hours'));
     const zone = el('div', 'pf pf-zone');
     zone.append(el('span', 'pf-label', 'Time Zone: State/Territory (driver base)'), printBoxes(ZONES, (v) => pg.zone === v, 'pb-cells'));
     ident.append(
@@ -869,14 +913,13 @@
   // its period.
   function printBreaches(pages) {
     const page = el('section', 'pr');
-    const ruleset = RULESETS[state.ruleset];
     const list = result.breaches
       .map((b) => ({ b, at: b.slots.length ? Math.min(...b.slots) : null }))
       .sort((x, y) => (x.at == null ? -Infinity : x.at) - (y.at == null ? -Infinity : y.at) || (x.b.start || 0) - (y.b.start || 0));
     const box = el('div', `pr-box ${list.length ? 'bad' : 'good'}`);
     box.append(el('p', 'pr-title', list.length
-      ? `${list.length} breach${list.length === 1 ? '' : 'es'} found under ${ruleset.name}, in the order they happened`
-      : `No breaches found under ${ruleset.name}`));
+      ? `${list.length} breach${list.length === 1 ? '' : 'es'} found ${underText()}, in the order they happened`
+      : `No breaches found ${underText()}`));
     const facts = [
       `Driver: ${state.driver || '—'}`,
       `Licence no.: ${state.licence || '—'}`,
@@ -962,7 +1005,7 @@
     const date = el('span', 'meta-value');
     const driver = el('span', 'meta-value');
     const licence = el('span', 'meta-value');
-    const options = tickGroup(HOURS_OPTIONS, (v) => RULESETS[state.ruleset].option === v);
+    const options = tickGroup(HOURS_OPTIONS, (v) => RULESETS[optionFor(p)].option === v);
     options.classList.add('hours-options');
     syncers.push(options.sync);
     const dateBox = box('Date', date);
@@ -991,6 +1034,35 @@
     box('Time zone: state/territory (driver base)', pick('zone', ZONES, (zone) => {
       if (zone) state.pages.forEach((pg) => { if (!pg.zone) pg.zone = zone; });
     })).classList.add('meta-box-wide');
+    // The work option for this sheet: carry on with the one before, or change it here.
+    const optionSelect = el('select', 'sheet-option');
+    optionSelect.setAttribute('aria-label', 'Work option for this sheet');
+    const carry = el('option');
+    carry.value = '';
+    optionSelect.append(carry);
+    for (const [id, rs] of Object.entries(RULESETS)) {
+      const opt = el('option', null, rs.name);
+      opt.value = id;
+      optionSelect.append(opt);
+    }
+    optionSelect.addEventListener('change', () => {
+      state.pages[p].option = optionSelect.value;
+      update(true);
+    });
+    const optionNote = el('span', 'sheet-option-note');
+    syncers.push(() => {
+      const firstShown = p <= firstCounted();
+      const before = firstShown ? state.ruleset : optionFor(p - 1);
+      carry.textContent = `${firstShown ? 'As at the top' : 'Same as before'}: ${RULESETS[before].name}`;
+      optionSelect.value = state.pages[p].option || '';
+      const changed = !firstShown && optionFor(p) !== optionFor(p - 1);
+      optionNote.textContent = changed ? `Changed from ${RULESETS[optionFor(p - 1)].name}` : '';
+      optionNote.hidden = !changed;
+      sheet.classList.toggle('option-changed', changed);
+    });
+    const optionWrap = el('span', 'sheet-option-wrap');
+    optionWrap.append(optionSelect, optionNote);
+    box('Work option for this sheet', optionWrap).classList.add('meta-box-wide', 'meta-box-option');
     box('Driver hours option', options).classList.add('meta-box-wide');
     box('Time of daily check (if required)', field('checkTime', 'e.g. 05:45', 'numeric', 'time'));
     sheet.append(meta);
@@ -1224,7 +1296,7 @@
   }
 
   function render(full) {
-    result = check(recordSlots(), state.ruleset, { fmtTime, prior: priorSlots(), history: historyOpts(), ...priorOpts() });
+    result = check(recordSlots(), state.ruleset, { fmtTime, prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() });
     const ruleset = RULESETS[state.ruleset];
     const breachSlots = new Map();
     result.breaches.forEach((b, n) => b.slots.forEach((i) => breachSlots.set(i, n)));
@@ -1443,8 +1515,9 @@
 
     let slots = recordSlots();
     let base = from;
-    const opts = { prior: priorSlots(), history: historyOpts(), ...priorOpts() };
-    let items = plan(slots, state.ruleset, from, opts);
+    const opts = { prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() };
+    const planRuleset = optionFor(Math.floor(from / SLOTS_PER_DAY));
+    let items = plan(slots, planRuleset, from, opts);
     const rows = [];
 
     // If no more work is allowed at the start time, say when it is, then plan from there.
@@ -1453,7 +1526,7 @@
       const d = describeRule(blocker.rule);
       const limit = blocker.kind === 'rest' || blocker.kind === 'night' ? d.rest : d.work.toLowerCase();
       const reason = `${d.period}: ${limit}.`;
-      const resume = earliestStart(slots, state.ruleset, from, opts);
+      const resume = earliestStart(slots, planRuleset, from, opts);
       if (resume < 0) {
         rows.push(row('over first', custom ? clock(from) : 'Now', '', blocker.overNow ? 'Over the limit: rest' : 'Rest',
           `No more work is allowed before the end of the last sheet. ${reason}`));
@@ -1466,7 +1539,7 @@
         `You can't start work again until ${clock(resume)}${day}. ${reason}`));
       slots = slots.map((v, i) => (i >= from && i < resume ? 'R' : v));
       base = resume;
-      items = plan(slots, state.ruleset, resume, opts);
+      items = plan(slots, optionFor(Math.floor(resume / SLOTS_PER_DAY)), resume, opts);
       if (items.length) rows.push(el('li', 'plan-then', `Then, if you work from ${clock(resume)} without a break:`));
     }
 
@@ -1487,7 +1560,7 @@
   // ---- Explaining a breach ------------------------------------------------------------------
 
   function breachKey(b) {
-    return `${b.ruleId}|${b.kind}|${b.start}`;
+    return `${b.rulesetId || ''}|${b.ruleId}|${b.kind}|${b.start}`;
   }
 
   function breachWindow(b) {
@@ -1531,8 +1604,9 @@
     panel.hidden = !b;
     document.body.classList.toggle('detail-open', !!b);
     if (!b) return;
-    const rule = RULESETS[state.ruleset].rules.find((r) => r.id === b.ruleId);
-    const d = describeRule(rule);
+    const rule = RULESETS[b.rulesetId || state.ruleset].rules.find((r) => r.id === b.ruleId);
+    const d = rule ? describeRule(rule)
+      : { work: 'After BFM (alternative compliance hours), a reset rest break of at least 48 continuous hours before driving under another work option', rest: '' };
     const tag = $('#detail-tag');
     tag.className = `severity${b.severity ? ` sev-${b.severity}` : ''}`;
     tag.textContent = severityLabel(b);
@@ -1665,8 +1739,8 @@
     const count = result.breaches.length;
     box.classList.add(count ? 'bad' : 'good');
     const title = el('p', 'summary-title', count
-      ? `${count} breach${count === 1 ? '' : 'es'} found under ${RULESETS[state.ruleset].name}`
-      : `No breaches found under ${RULESETS[state.ruleset].name}`);
+      ? `${count} breach${count === 1 ? '' : 'es'} found ${underText()}`
+      : `No breaches found ${underText()}`);
     const parts = [title];
     if (state.example) parts.push(el('p', 'facts', 'These are example entries. Clear all to enter your own.'));
     if (count) {
@@ -1680,7 +1754,7 @@
     if (before) facts.push(`Work on the day before: ${formatDuration(before)}.`);
     if (result.longNight.size) facts.push(`Long/night work: ${formatDuration(result.longNight.size)}.`);
     const prior = priorSlots();
-    for (const rule of RULESETS[state.ruleset].rules) {
+    for (const rule of RULESETS[startRuleset()].rules) {
       const key = priorKey(rule);
       if (key && prior[key] != null) {
         const days = rule.period / SLOTS_PER_DAY;
@@ -1714,7 +1788,7 @@
 
   // The rules of the current work option that take an earlier total.
   function priorRules() {
-    return RULESETS[state.ruleset].rules.filter((rule) => priorKey(rule));
+    return RULESETS[startRuleset()].rules.filter((rule) => priorKey(rule));
   }
 
   function priorSlots() {
@@ -1747,7 +1821,7 @@
 
   // Which questions the current work option needs.
   function restQuestions() {
-    const rules = RULESETS[state.ruleset].rules;
+    const rules = RULESETS[startRuleset()].rules;
     const days = (rule) => rule.period / SLOTS_PER_DAY;
     return {
       lastRest: rules.some((r) => (r.restBlocks && r.restBlocks.count === 1 && r.restBlocks.length >= H(24) &&
@@ -1819,7 +1893,7 @@
     const fields = $('#rest-fields');
     const any = q.lastRest || q.nights.length || q.longRests.length;
     wrap.hidden = !any;
-    const signature = `${state.ruleset}|${state.startDate}|${state.showDayBefore}|${priorSheets()}`;
+    const signature = `${startRuleset()}|${state.startDate}|${state.showDayBefore}|${priorSheets()}`;
     if (signature === restBuiltFor) {
       syncRestFields();
       return;
@@ -1947,7 +2021,7 @@
     const rules = priorRules();
     section.hidden = !rules.length;
     syncPriorChoice();
-    const signature = `${state.ruleset}|${state.startDate}|${priorSheets()}|${state.showDayBefore}`;
+    const signature = `${startRuleset()}|${state.startDate}|${priorSheets()}|${state.showDayBefore}`;
     if (signature !== earlierBuiltFor) {
       earlierBuiltFor = signature;
       fields.replaceChildren(...rules.map((rule) => {
@@ -2008,16 +2082,38 @@
     }
   }
 
-  function renderLimits(ruleset) {
-    $('#limits-name').textContent = ruleset.name;
-    $('#limits-source').textContent = ruleset.source;
-    $('#caution-two-up').hidden = !ruleset.twoUp;
-    $('#caution-alternative').hidden = !ruleset.alternative;
-    $('#limits-body').replaceChildren(...ruleset.rules.map((rule) => {
+  function limitRows(ruleset) {
+    return ruleset.rules.map((rule) => {
       const d = describeRule(rule);
       const tr = el('tr');
       tr.append(el('td', null, d.period), el('td', null, d.work), el('td', null, d.rest), el('td', 'risk', d.risk));
       return tr;
+    });
+  }
+
+  // The limits for the work option at the top, then any other options the sheets use.
+  function renderLimits(ruleset) {
+    const used = [...new Set(optionSegments().map((g) => g.rulesetId))].map((id) => RULESETS[id]);
+    const all = [ruleset, ...used.filter((rs) => rs !== ruleset)];
+    $('#limits-name').textContent = all.length > 1 ? all.map((rs) => rs.name).join(', ') : ruleset.name;
+    $('#limits-source').textContent = ruleset.source;
+    $('#caution-two-up').hidden = !all.some((rs) => rs.twoUp);
+    $('#caution-alternative').hidden = !all.some((rs) => rs.alternative);
+    $('#limits-body').replaceChildren(...limitRows(ruleset));
+    $('#limits-more').replaceChildren(...all.slice(1).map((rs) => {
+      const part = el('div', 'limits-part');
+      const table = el('table');
+      const head = el('thead');
+      const tr = el('tr');
+      for (const t of ['Time period', 'Maximum work', 'Minimum rest', 'Risk category if work is over']) tr.append(el('th', null, t));
+      head.append(tr);
+      const body = el('tbody');
+      body.append(...limitRows(rs));
+      table.append(head, body);
+      const scroll = el('div', 'table-scroll');
+      scroll.append(table);
+      part.append(el('h3', 'limits-sub', rs.name), el('p', 'source', `Source: ${rs.source}.`), scroll);
+      return part;
     }));
   }
 
