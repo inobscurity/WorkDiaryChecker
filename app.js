@@ -758,9 +758,13 @@
     const mark = (row, text, q) => {
       const m = el('span', 'ps-mark', text);
       m.style.left = `${(q / SLOTS_PER_DAY) * 100}%`;
+      if (q === SLOTS_PER_DAY) m.classList.add('ps-mark-end');
       row.append(m);
     };
-    for (let q = 0; q < SLOTS_PER_DAY; q++) {
+    const midnightBefore = p > 0 && endsAtMidnight(p - 1);
+    for (let q = midnightBefore ? 1 : 0; q <= SLOTS_PER_DAY; q++) {
+      // The place at midnight goes on the sheet where the work stopped, at 24:00.
+      if (q === SLOTS_PER_DAY && !endsAtMidnight(p)) break;
       const c = state.changes[base + q];
       if (!c) continue;
       if (c.odometer) mark(odo, c.odometer, q);
@@ -811,6 +815,7 @@
       prevY = y;
     }
     d += ` L960 ${prevY}`;
+    if (endsAtMidnight(p)) d += ' L960 75';
     graph.append(svgEl('path', { d, class: 'g-pen g-line' }));
     // Work that breaks a limit in red, as on screen, including the stroke up into it and down
     // out of it.
@@ -819,7 +824,7 @@
       if (state.slots[i] !== 'W' || !breachAt.has(i)) continue;
       graph.append(svgEl('line', { x1: q * 10, y1: 25, x2: q * 10 + 10, y2: 25, class: 'g-pen g-breach' }));
       if (q > 0 && state.slots[i - 1] !== 'W') graph.append(svgEl('line', { x1: q * 10, y1: 25, x2: q * 10, y2: 75, class: 'g-pen g-breach' }));
-      if (q < SLOTS_PER_DAY - 1 && state.slots[i + 1] !== 'W') graph.append(svgEl('line', { x1: q * 10 + 10, y1: 25, x2: q * 10 + 10, y2: 75, class: 'g-pen g-breach' }));
+      if ((q < SLOTS_PER_DAY - 1 ? state.slots[i + 1] !== 'W' : endsAtMidnight(p))) graph.append(svgEl('line', { x1: q * 10 + 10, y1: 25, x2: q * 10 + 10, y2: 75, class: 'g-pen g-breach' }));
     }
     const graphWrap = el('div', 'ps-graph-wrap');
     graphWrap.append(graph);
@@ -1248,6 +1253,8 @@
           c.classList.toggle('leave-down', !on && r === before && line > before);
           c.classList.toggle('pass', !on && r > Math.min(before, line) && r < Math.max(before, line));
           c.classList.toggle('breach', on && row === 'W' && breachSlots.has(i));
+          // Work that stops at midnight: a stroke down to the REST line at the end of the sheet.
+          c.classList.toggle('end-down', q === SLOTS_PER_DAY - 1 && endsAtMidnight(p));
           c.classList.toggle('longnight', on && row === 'W' && result.longNight.has(i));
           c.title = `${fmtTime(i)}–${clock(i + 1)}`;
         });
@@ -1555,15 +1562,26 @@
     return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/0$/, '');
   }
 
+  // Whether work on page p runs to midnight and stops there: the next sheet starts with rest,
+  // or there is no next sheet. The change to rest is then shown at 24:00 on this sheet, with its
+  // place and odometer, rather than at 00:00 on the next.
+  function endsAtMidnight(p) {
+    const next = (p + 1) * SLOTS_PER_DAY;
+    return state.slots[next - 1] === 'W' && (next >= recordEnd() || state.slots[next] !== 'W');
+  }
+
   function renderChanges(s, p) {
     const rows = [];
     for (let q = 0; q < SLOTS_PER_DAY; q++) {
       const i = p * SLOTS_PER_DAY + q;
       const v = state.slots[i];
       const prev = i > 0 ? state.slots[i - 1] : null;
+      // A stop at midnight is on the sheet before, at 24:00.
+      if (q === 0 && p > 0 && endsAtMidnight(p - 1)) continue;
       if (v && v !== prev) rows.push([i, v === 'W' ? 'Start work' : 'Start rest']);
       else if (!v && prev && q > 0) rows.push([i, prev === 'W' ? 'End work' : 'End rest']);
     }
+    if (endsAtMidnight(p)) rows.push([(p + 1) * SLOTS_PER_DAY, 'Start rest', '24:00']);
     if (!rows.length) {
       const tr = el('tr', 'empty');
       const td = el('td', null, 'Changes appear here as you mark time on the graph.');
@@ -1572,14 +1590,14 @@
       s.changesBody.replaceChildren(tr);
       return;
     }
-    s.changesBody.replaceChildren(...rows.map(([i, label]) => {
+    s.changesBody.replaceChildren(...rows.map(([i, label, time]) => {
       const tr = el('tr', label === 'Start work' ? 'to-work' : '');
-      tr.append(el('td', 'time', clock(i)), el('td', null, label));
+      tr.append(el('td', 'time', time || clock(i)), el('td', null, label));
       for (const field of ['location', 'odometer']) {
         const td = el('td');
         const input = el('input', 'change-input');
         input.value = (state.changes[i] && state.changes[i][field]) || '';
-        input.setAttribute('aria-label', `${field} at ${clock(i)}`);
+        input.setAttribute('aria-label', `${field} at ${time || clock(i)}`);
         if (field === 'odometer') input.inputMode = 'numeric';
         input.dataset.slot = i;
         const keep = (v) => {
