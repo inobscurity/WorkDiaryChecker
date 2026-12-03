@@ -507,7 +507,9 @@
 
   const CHECKS = {
     name: {
-      check: (t) => (/^\p{L}[\p{L} .'’-]{1,59}$/u.test(t) ? '' : 'Use letters only (spaces, hyphens and apostrophes are fine), 2 to 60 characters.'),
+      // Letters and numbers (e.g. "Driver 2" for training sheets), with spaces, hyphens,
+      // apostrophes and full stops.
+      check: (t) => (/^[\p{L}\p{N}][\p{L}\p{N} .'’-]{1,59}$/u.test(t) ? '' : 'Use letters and numbers (spaces, hyphens and apostrophes are fine), 2 to 60 characters.'),
     },
     // Any state's format: from 4 to 10 letters and digits, with at least one digit.
     licence: {
