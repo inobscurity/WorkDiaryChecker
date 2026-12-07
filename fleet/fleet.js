@@ -1917,6 +1917,13 @@
       try { localStorage.setItem(MGR, JSON.stringify(settings)); } catch (e) { /* kept for this visit */ }
     }
     const waiting = new Map(); // warning key -> { since, id }: sounded, not yet acknowledged
+    const dfWaiting = new Map(); // notice key -> { since, defectId, name, rego, phone, zone, x }: unsafe defect, not acknowledged
+    function defectSms(w) {
+      const x = w.x;
+      const where = x.place && x.place[0] ? `near ${x.place[0]} ${x.place[1]}` : 'location not available';
+      return `Unsafe defect not acknowledged: ${w.name} reported ${x.part.toLowerCase()} on ${x.rego} at ${wall(w.zone, x.t).text} ${w.zone} time, ${where}: "${x.text}". The driver has been told not to drive it.`
+        + (w.phone ? ` Driver's phone ${w.phone}.` : '');
+    }
     const texts = []; // { t, to, phone, body, key }, newest last
 
     function smsBody(x, left) {
@@ -1941,7 +1948,15 @@
         texts.push({ t: now, to: settings.supName, phone: settings.supPhone, body: smsBody(x, left), key, zone: x.d.zone });
         sent = true;
       });
+      // Unsafe defects: the same delay, then a text to the supervisor.
+      dfWaiting.forEach((w, key) => {
+        if (w.texted || now - w.since < settings.delay * 60000) return;
+        w.texted = now;
+        texts.push({ t: now, to: settings.supName, phone: settings.supPhone, body: defectSms(w), key, zone: w.zone });
+        sent = true;
+      });
       if (sent) {
+        if (noticeEl) showNotices();
         if (alarmEl) fillAlarm();
         render();
       }
@@ -2054,6 +2069,7 @@
       try { return JSON.parse(localStorage.getItem(FIXES) || '{}') || {}; } catch (e) { return {}; }
     }
     function markFixed(d, id, note) {
+      dfWaiting.forEach((w, k) => { if (w.defectId === id) dfWaiting.delete(k); });
       const fix = { status: 'fixed', fixedAt: nowMs(), fixNote: note };
       if (d.device) {
         const me = loadMe();
@@ -2085,6 +2101,7 @@
         });
         (d.defects || []).forEach((x) => {
           const k = `df:${d.id}:${x.id}`;
+          if (!seen.has(k) && primed && x.severity === 'unsafe' && x.status !== 'fixed') dfWaiting.set(k, { since: nowMs(), defectId: x.id, name: d.name, phone: d.phone, zone: d.zone, x });
           if (!seen.has(k)) { seen.add(k); fresh.push({ key: k, id: d.id, tone: x.severity === 'unsafe' ? 'bad' : 'defect', title: `Vehicle defect: ${x.rego}`, text: `${d.name} reported ${x.part.toLowerCase()} (${DEFECT_LEVELS[x.severity].split(':')[0].toLowerCase()}) at ${wall(d.zone, x.t).text}, near ${placeName(x.place)}: "${x.text}"` }); }
         });
       });
@@ -2102,10 +2119,18 @@
         noticeEl.setAttribute('role', 'alert');
         (opts.host || document.body).append(noticeEl);
       }
-      noticeEl.innerHTML = notices.slice(-4).reverse().map((n) => `<div class="notice n-${n.tone}"><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p>
+      const escLine = (n) => {
+        const w = dfWaiting.get(n.key);
+        if (!w) return '';
+        if (w.texted) return `<p class="esc sent">Not acknowledged: texted ${esc(settings.supName)} at ${esc(wall(w.zone, w.texted).text)}.</p>`;
+        const sec = Math.max(0, Math.ceil((w.since + settings.delay * 60000 - nowMs()) / 1000));
+        return `<p class="esc">If this isn't acknowledged, ${esc(settings.supName)} gets a text in ${sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec} s`}.</p>`;
+      };
+      noticeEl.innerHTML = notices.slice(-4).reverse().map((n) => `<div class="notice n-${n.tone}"><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p>${escLine(n)}
         <div class="notice-btns"><button type="button" class="ghost" data-n-open="${esc(n.key)}">Open driver</button><button type="button" class="primary" data-n-ok="${esc(n.key)}">OK</button></div></div>`).join('')
         + (notices.length > 4 ? `<p class="notice-more">${notices.length - 4} more</p>` : '');
-      const drop = (key) => { const i = notices.findIndex((n) => n.key === key); if (i >= 0) notices.splice(i, 1); showNotices(); };
+      // OK or Open driver acknowledges it, so no text goes to the supervisor.
+      const drop = (key) => { dfWaiting.delete(key); const i = notices.findIndex((n) => n.key === key); if (i >= 0) notices.splice(i, 1); showNotices(); };
       noticeEl.querySelectorAll('[data-n-ok]').forEach((b) => b.addEventListener('click', () => drop(b.dataset.nOk)));
       noticeEl.querySelectorAll('[data-n-open]').forEach((b) => b.addEventListener('click', () => {
         const n = notices.find((x) => x.key === b.dataset.nOpen);
@@ -2455,7 +2480,7 @@
       root.innerHTML = `<div class="mgr-wrap">${tabs}<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
         <aside class="mgr-list"><h1>Drivers</h1><p class="sub">${list.length} using the app · updates live</p><ul>${items}</ul>
           <div class="esc-box">
-            <div class="esc-head"><h3>If a rest warning isn't acknowledged</h3><button type="button" class="link" id="m-esc-edit">${settingsOpen ? 'Close' : 'Change'}</button></div>
+            <div class="esc-head"><h3>If a rest warning or unsafe defect isn't acknowledged</h3><button type="button" class="link" id="m-esc-edit">${settingsOpen ? 'Close' : 'Change'}</button></div>
             ${settingsOpen ? `<form class="esc-form" id="m-esc-form">
               <label>Supervisor<input id="m-sup-name" required maxlength="60" value="${esc(settings.supName)}"></label>
               <label>Supervisor's mobile<input id="m-sup-phone" required type="tel" maxlength="16" value="${esc(settings.supPhone)}"></label>
@@ -2540,7 +2565,7 @@
     setInterval(() => { if (stale && !busy()) refresh(); }, 1000);
     setInterval(checkAlarms, 5000);
     // Keep the countdown to the supervisor's text current while the alarm shows.
-    setInterval(() => { if (alarmEl) fillAlarm(); }, 1000);
+    setInterval(() => { if (alarmEl) fillAlarm(); if (noticeEl && [...dfWaiting.values()].some((w) => !w.texted)) showNotices(); }, 1000);
   }
 
   window.Fleet = {
