@@ -85,7 +85,7 @@
 .sheet-form .hint{font-size:13px}
 .form-buttons{display:flex;justify-content:flex-end;gap:10px}
 .primary,.ghost{min-height:46px;padding:0 20px;border-radius:10px;font-weight:700}
-.primary{border:0;background:var(--work);color:#fff}
+.fleet .primary{border:0;background:var(--work);color:light-dark(#fff,#0f1416)}
 .ghost{border:1px solid var(--line);background:var(--bg)}
 
 /* The day sheet */
@@ -161,6 +161,14 @@
 .co-row .co-go{color:var(--work);font-weight:700;font-size:14px;white-space:nowrap}
 .co-row.none .co-go{color:inherit}
 .co-row.none{border-color:var(--amber);background:var(--amber-bg);color:var(--amber)}
+.co-row.wait{border-color:var(--amber);border-style:dashed}
+.invite{margin-top:10px;padding:14px;border:2px solid var(--work);border-radius:14px;background:var(--bg);display:grid;gap:8px;box-shadow:0 6px 20px color-mix(in srgb,var(--ink) 15%,transparent)}
+.invite h3{font-size:18px;color:var(--work)}
+.invite p{margin:0;color:var(--ink)}
+.invite .small{font-size:13px;color:var(--muted)}
+.invite-btns{display:flex;gap:8px;justify-content:flex-end}
+.demo .invite{box-shadow:none;margin-top:0}
+.co-note{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:var(--amber-bg);color:var(--amber);font-weight:600;font-size:14px}
 .co-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .co-item{width:100%;min-height:60px;display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .co-item.sel{border-color:var(--work);box-shadow:inset 3px 0 0 var(--work)}
