@@ -554,7 +554,7 @@
   // Alarm steps before the end of a work stretch: minutes left, and the colour the screen flashes.
   const ALARMS = [[30, 'orange'], [15, 'red'], [10, 'red'], [5, 'red']];
   // Above walking pace REST can't be chosen: the vehicle has to be stopped, though the driver may be
-  // walking around with the phone. A two-up driver can still rest while the co-driver drives.
+  // walking around with the phone. Two-up drivers too: they start rest before the vehicle moves.
   const REST_LOCK_KMH = 7;
   // The lock uses the average GPS speed over this many seconds, leaving out the highest readings, so
   // jumps in the GPS fix (common when parked near buildings or under a shed roof) don't lock REST.
@@ -850,8 +850,7 @@
     // ---- Two taps to change, and no REST while moving ----
 
     function restLocked(act) {
-      const twoUp = lastA && RULESETS[lastA.d.ruleset].twoUp;
-      return act === 'R' && !twoUp && avgSpeed() > REST_LOCK_KMH;
+      return act === 'R' && avgSpeed() > REST_LOCK_KMH;
     }
 
     function bigButton(act, label, cls, a) {
