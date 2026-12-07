@@ -4,6 +4,8 @@ A compliance checker for heavy vehicle drivers' work diaries. It is laid out lik
 sheets from the National Driver Work Diary, starting from the date you choose (today by default). Drag along the WORK row
 to mark work in 15-minute blocks and along the REST row to change it back to rest. Any breach of
 the fatigue rules shows in red with its risk category.
+Start with the main three sheets and use **Number of sheets** to add more, up to 28 (four
+weeks); every sheet in use is checked and printed.
 
 **Use it:** <https://inobscurity.github.io/WorkDiaryChecker/>
 
