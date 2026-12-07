@@ -446,6 +446,10 @@
   // Above walking pace REST can't be chosen: the vehicle has to be stopped, though the driver may be
   // walking around with the phone. Resting in a berth is still allowed.
   const REST_LOCK_KMH = 7;
+  // The lock uses the average GPS speed over this many seconds, leaving out the highest readings, so
+  // jumps in the GPS fix (common when parked near buildings or under a shed roof) don't lock REST.
+  const SPEED_WINDOW_S = 10;
+  const SPEED_DROP_TOP = 2;
 
   function mountDriver(root, opts = {}) {
     let view = TODAY;
@@ -458,7 +462,31 @@
     let lastA = null;
     let armed = null; // { act, until }: the first of the two taps a change needs
     let armTimer = 0;
-    let speed = 0; // km/h. Simulated here; a real app reads it from the phone's GPS.
+    // Speed. A real app takes a reading from the phone's GPS about once a second; here the readings
+    // are simulated around the speed picked in the mock-up controls, with the odd GPS jump.
+    let simSpeed = 0;
+    const readings = []; // { t, v } in km/h, the last SPEED_WINDOW_S seconds
+    let lockedShown = false;
+    function addReading(v) {
+      const t = Date.now();
+      readings.push({ t, v });
+      while (readings.length && readings[0].t < t - SPEED_WINDOW_S * 1000) readings.shift();
+    }
+    function gpsReading() {
+      const noise = (Math.random() - 0.5) * (simSpeed ? 4 : 1.5);
+      const jump = simSpeed < 10 && Math.random() < 0.05 ? 8 + Math.random() * 12 : 0;
+      return Math.max(0, simSpeed + noise + jump);
+    }
+    function avgSpeed() {
+      const v = readings.map((r) => r.v).sort((x, y) => x - y);
+      const kept = v.length > SPEED_DROP_TOP * 2 ? v.slice(0, v.length - SPEED_DROP_TOP) : v;
+      return kept.length ? kept.reduce((n, x) => n + x, 0) / kept.length : 0;
+    }
+    const lastSpeed = () => (readings.length ? readings[readings.length - 1].v : 0);
+    for (let k = 0; k < SPEED_WINDOW_S; k++) readings.push({ t: Date.now() - (SPEED_WINDOW_S - k) * 1000, v: 0 });
+    function speedText() {
+      return `Last GPS reading ${Math.round(lastSpeed())} km/h · ${SPEED_WINDOW_S}-second average ${Math.round(avgSpeed())} km/h`;
+    }
     const fired = new Set(); // alarm steps already given, as 'stopEpoch:minutes'
     let alarmEl = null;
     let beepTimer = 0;
@@ -510,7 +538,7 @@
           <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
         </header>
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
-        ${speed > REST_LOCK_KMH ? `<p class="moving">Moving at ${speed} km/h</p>` : ''}
+        ${restLocked('R') ? `<p class="moving">Moving at ${Math.round(avgSpeed())} km/h</p>` : ''}
         <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}${twoUp ? bigButton('B', 'Rest in berth', 'berth', a) : ''}</div>
         <p class="tap-hint">Tap twice to change</p>
         ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
@@ -524,15 +552,17 @@
         <div class="strip-foot"><span>Drag the sheet to look back</span>${follow ? '' : '<button type="button" class="link" id="d-now">Back to now</button>'}</div>
         ${changes(a, view)}
         <div class="demo"><h3>Mock-up controls</h3>
-          <p>A real app reads the speed from the phone's GPS.</p>
-          <div class="seg" role="group" aria-label="Simulated speed">${[[0, 'Stopped'], [5, 'Walking'], [15, '15 km/h'], [100, '100 km/h']].map(([v, t]) => `<button type="button" data-speed="${v}" aria-pressed="${speed === v}">${t}</button>`).join('')}</div>
+          <p>A real app reads the speed from the phone's GPS. Here the readings are simulated, with the odd GPS jump while stopped. Rest locks when the ${SPEED_WINDOW_S}-second average is over ${REST_LOCK_KMH} km/h.</p>
+          <div class="seg" role="group" aria-label="Simulated speed">${[[0, 'Stopped'], [4, 'Walking'], [15, '15 km/h'], [100, '100 km/h']].map(([v, t]) => `<button type="button" data-speed="${v}" aria-pressed="${simSpeed === v}">${t}</button>`).join('')}</div>
+          <p class="gps" id="d-gps">${speedText()}</p>
           <button type="button" class="ghost" id="d-skip" ${toStop != null && toStop >= 5 ? '' : 'disabled'}>Skip to next rest alarm</button>
           ${clockOffset ? `<p>The clock is ${hm(clockOffset / 60000)} ahead. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
         </div>
         <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
       </div>`;
       root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => tap(b.dataset.act, a)));
-      root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { speed = +b.dataset.speed; render(true); }));
+      lockedShown = restLocked('R');
+      root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { simSpeed = +b.dataset.speed; render(true); }));
       root.querySelector('#d-skip').addEventListener('click', () => skipToAlarm());
       const clk = root.querySelector('#d-clock');
       if (clk) clk.addEventListener('click', () => {
@@ -616,7 +646,7 @@
     // ---- Two taps to change, and no REST while moving ----
 
     function restLocked(act) {
-      return act === 'R' && speed > REST_LOCK_KMH;
+      return act === 'R' && avgSpeed() > REST_LOCK_KMH;
     }
 
     function bigButton(act, label, cls, a) {
@@ -757,6 +787,14 @@
     window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
     setInterval(() => { if (!sheetOpen) render(); }, 30000);
     setInterval(() => { if (!sheetOpen) checkAlarms(); }, 5000);
+    // A GPS reading each second. Redraw only when the lock changes; otherwise just update the readout.
+    setInterval(() => {
+      addReading(gpsReading());
+      if (sheetOpen) return;
+      if (restLocked('R') !== lockedShown) render(true);
+      const g = root.querySelector('#d-gps');
+      if (g) g.textContent = speedText();
+    }, 1000);
   }
 
   // ---- Manager app --------------------------------------------------------------------------

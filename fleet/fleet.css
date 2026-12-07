@@ -49,6 +49,7 @@
 .demo h3{font-size:15px}
 .demo p{margin:0;color:var(--muted)}
 .demo .ghost{justify-self:start}
+.demo .gps{font-variant-numeric:tabular-nums;color:var(--ink)}
 .demo .ghost:disabled{opacity:.45;cursor:default}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .fleet .seg button{flex:1;min-height:40px;border:0;background:var(--bg);font-size:14px;font-weight:600}
