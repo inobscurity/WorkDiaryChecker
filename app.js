@@ -3,12 +3,13 @@
 
   const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
 
-  // Up to eight days are kept: an optional "day before" sheet (page 0), the three main daily
-  // sheets (pages 1 to 3), and up to four extra sheets for the days after (pages 4 to 7). While
+  // Up to fifteen days are kept: an optional "day before" sheet (page 0), the three main daily
+  // sheets (pages 1 to 3), and up to eleven extra sheets for the days after (pages 4 to 14), so
+  // up to 14 sheets in all. While
   // the day before is hidden it is all rest, which is how time before the sheets is counted.
   // Extra sheets that aren't in use are left out of the checks altogether.
   const MAIN_SHEETS = 3;
-  const MAX_EXTRA = 4;
+  const MAX_EXTRA = 11;
   const PAGES = 1 + MAIN_SHEETS + MAX_EXTRA;
   const FIRST = 1;
   const N = PAGES * SLOTS_PER_DAY;
@@ -181,7 +182,7 @@
     const iso = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
     const hhmm = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '');
     const oneOf = (v, items) => (items.some(([value]) => value === v) ? v : '');
-    const sizes = [3, 4, PAGES].map((d) => d * SLOTS_PER_DAY);
+    const sizes = [3, 4, 8, PAGES].map((d) => d * SLOTS_PER_DAY); // older saves held 3, 4 or 8 days
     if (!RULESETS[raw.ruleset] || !Array.isArray(raw.slots) || !sizes.includes(raw.slots.length)) return null;
     const out = {
       ruleset: raw.ruleset,
@@ -259,8 +260,9 @@
         saved.changes = Object.fromEntries(Object.entries(saved.changes || {})
           .map(([i, v]) => [String(Number(i) + SLOTS_PER_DAY), v]));
       }
-      // Saves from before the extra sheets held four days: add the four days after.
-      if (saved.slots.length === 4 * SLOTS_PER_DAY) {
+      // Saves from before the extra sheets held four days, and from before 14 sheets eight: add
+      // the days after, as rest.
+      if (saved.slots.length === 4 * SLOTS_PER_DAY || saved.slots.length === 8 * SLOTS_PER_DAY) {
         saved.slots = saved.slots.concat(new Array(N - saved.slots.length).fill('R'));
         if (Array.isArray(saved.pair)) saved.pair = saved.pair.concat(new Array(N - saved.pair.length).fill(0));
       }
@@ -407,7 +409,7 @@
   const sheets = [];
 
   function buildControls() {
-    // Up to four extra sheets after the main three, all checked and printed together.
+    // Up to eleven extra sheets after the main three (14 in all), all checked and printed together.
     const extra = $('#extra-sheets');
     for (let k = 0; k <= MAX_EXTRA; k++) {
       const opt = el('option', null, k ? `${MAIN_SHEETS + k} sheets (${k} more after the main three)` : `${MAIN_SHEETS} sheets (the main three)`);
