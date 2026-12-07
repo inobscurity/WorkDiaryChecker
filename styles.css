@@ -223,6 +223,9 @@ input.invalid { border-color: var(--red) !important; outline: 1px solid var(--re
 .plan-left { font-size: 0.8rem; color: var(--muted); }
 .plan-text { display: flex; flex-direction: column; min-width: 0; }
 .plan-text span { font-size: 0.88rem; color: var(--muted); }
+.next-rests { margin: 16px 0; }
+.next-rests h2 { margin: 0; font-size: 1.05rem; }
+.plan-item.plan-clear-row .plan-time { color: var(--green); }
 .planner-note { margin: 10px 0 0; font-size: 0.8rem; color: var(--muted); max-width: 80ch; }
 
 /* ---- Limits table ---- */

@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
+  const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, nextRests, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
 
   // Up to 29 days are kept: an optional "day before" sheet (page 0), the three main daily
   // sheets (pages 1 to 3), and up to 25 extra sheets for the days after (pages 4 to 28), so up
@@ -1372,6 +1372,7 @@
       renderSummary();
       renderLimits(ruleset);
       renderPlanner();
+      queueNextRests();
       buildPrintSheets();
       checkOdometerOrder();
       // Checks on boxes added in this render are attached just after it, so count then.
@@ -1555,6 +1556,89 @@
       rows.push(item.overNow
         ? row(`over${first ? ' first' : ''}`, custom ? clock(base) : 'Now', '', action, detail)
         : row(first ? 'first' : '', clock(item.stopAt), whenText(item.stopAt, base), action, detail));
+    });
+    list.replaceChildren(...rows);
+  }
+
+  // ---- The next rest breaks, after the sheets -------------------------------------------------
+
+  // Worked out a moment after the last change, so dragging along a sheet stays quick.
+  let nextRestsTimer = 0;
+  function queueNextRests() {
+    clearTimeout(nextRestsTimer);
+    nextRestsTimer = setTimeout(renderNextRests, 250);
+  }
+
+  function renderNextRests() {
+    const lead = $('#next-rests-lead');
+    const list = $('#next-rests-list');
+    const from = recordEnd();
+    const lastPage = Math.floor((from - 1) / SLOTS_PER_DAY);
+    const id = optionFor(lastPage);
+    const opts = { prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() };
+    const items = nextRests(recordSlots(), id, from, opts);
+    const dayOf = (i) => formatDate(pageDate(Math.floor(i / SLOTS_PER_DAY)));
+    const after = (i) => {
+      const m = (i - from) * SLOT_MINUTES;
+      if (m <= 0) return 'when the sheets end';
+      const d = Math.floor(m / 1440);
+      const h = Math.floor((m % 1440) / 60);
+      const min = m % 60;
+      return `${[d && `${d} day${d === 1 ? '' : 's'}`, h && `${h}h`, min && `${min}m`].filter(Boolean).join(' ')} after the sheets end`;
+    };
+    const last = recordSlots()[from - 1];
+    lead.textContent = `The last sheet ends at ${fmtTime(from)}${last === 'W' ? ', on work' : ''}. Working out from your entries on the sheets, under ${RULESETS[id].name}, if you work without a break after them:`;
+    if (!items.length) {
+      list.replaceChildren(el('li', 'plan-item plan-clear', 'This work option sets no rest breaks of 24 hours or longer.'));
+      return;
+    }
+    const rows = items.map((it) => {
+      const d = { ...describeRule(it.rule) };
+      // A rule with both 24-hour rests and night rest breaks gets a row for each: name only the
+      // part the row is about.
+      if (it.rule.restBlocks && it.rule.nightRests) {
+        const { length, count } = it.rule.restBlocks;
+        const n = it.rule.nightRests;
+        d.rest = it.need === 'night'
+          ? `${n.count} night rest breaks${n.consecutive ? ', 2 of them on consecutive nights' : ''}`
+          : `${count === 1 ? '' : `${count} blocks of `}${formatDuration(length).replace(/h$/, ' hours')} continuous stationary rest${/84 hours/.test(it.rule.restText) ? ', one taken after no more than 84 hours work' : ''}`;
+      }
+      const what = it.rule.betweenRests ? `${d.period}: ${d.work.replace(/^Max /, 'max ')}` : d.period;
+      const li = el('li', 'plan-item');
+      const when = el('div', 'plan-when');
+      const text = el('div', 'plan-text');
+      let detail;
+      if (it.latest == null) {
+        li.classList.add('plan-clear-row');
+        when.append(el('strong', 'plan-time', '—'), el('span', 'plan-left', 'not due within 5 weeks'));
+        detail = `${d.rest}. Your entries already meet this for at least five weeks after the sheets.`;
+      } else {
+        const keepOn = it.onRest && it.latest === from;
+        const length = it.rule.betweenRests ? it.rule.betweenRests.rest : it.rule.restBlocks && it.need === 'rest' ? it.rule.restBlocks.length : 0;
+        if (it.late || (it.latest === from && !it.onRest)) li.classList.add('over');
+        else if (keepOn) li.classList.add('first');
+        // A night rest break is 7 hours stationary rest between 10pm and 8am, so the latest
+        // way to fit the next one is resting from 1am to 8am on the first night still possible.
+        const night = it.need === 'night' ? Math.floor((it.latest - H(1) - 1) / SLOTS_PER_DAY) : 0;
+        const shown = it.need === 'night' ? Math.max(from, (night + 1) * SLOTS_PER_DAY + H(1)) : it.latest;
+        when.append(el('strong', 'plan-time', clock(shown)), el('span', 'plan-left', `${dayOf(shown)} · ${after(shown)}`));
+        if (it.need === 'night') {
+          detail = `${d.rest}. The next one has to be by the night of ${formatDate(pageDate(night))} into ${formatDate(pageDate(night + 1))}: at least 7 hours stationary rest between 10pm and 8am, so rest from 1am at the latest.`;
+        } else if (it.late) {
+          detail = `${d.rest}. Overdue: the sheets end without it, so rest as soon as they end.`;
+        } else if (keepOn && length && it.restStart + length > from) {
+          detail = `${d.rest}. You're on rest when the sheets end (since ${fmtTime(it.restStart)}): keep it going until at least ${fmtTime(it.restStart + length)}.`;
+        } else if (keepOn) {
+          detail = `${d.rest}. You're on rest when the sheets end (since ${fmtTime(it.restStart)}): keep resting until it's met.`;
+        } else if (it.need === 'blocks') {
+          detail = `${d.rest}. Start the next one by ${fmtTime(it.latest)}; this leaves no room to put the others off, so take them soon after.`;
+        } else {
+          detail = `${d.rest}. Start it by ${fmtTime(it.latest)} at the latest.`;
+        }
+      }
+      text.append(el('strong', null, what), el('span', null, detail));
+      li.append(when, text);
+      return li;
     });
     list.replaceChildren(...rows);
   }

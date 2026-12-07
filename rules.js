@@ -838,8 +838,77 @@
     return -1;
   }
 
+  // The rest breaks still to come after the record ends at `from`, for the rules of 24 hours and
+  // longer: for each one, the latest time the next rest can start without a breach if the
+  // driver works without a break until then. A rule that asks for more than one rest in its
+  // period (two 24-hour rests in 14 days, four in 28 days, four night rest breaks) assumes the
+  // later ones follow straight after, so the time given is the latest the next one can be left.
+  // Time after those rests is left unknown, so periods that run past it aren't judged.
+  // Returns [{ rule, need: 'rest' | 'blocks' | 'night' | 'between', latest, onRest, restStart }],
+  // with `latest` null when no rest is due within five weeks.
+  const NEXT_REST_SEARCH = DAYS(35);
+  function nextRests(slots, rulesetId, from, opts = {}) {
+    const ruleset = RULESETS[rulesetId];
+    if (!ruleset || from < 0) return [];
+    const head = slots.slice(0, from);
+    const rest = (k) => new Array(k).fill('R');
+    const repeat = (block, times) => [].concat(...Array.from({ length: times }, () => block));
+    // The record so far, then `k` blocks of work, then the rests the requirement needs.
+    const segs = (len) => (opts.segments || []).filter((g) => g.from < from).map((g, i, all) => (i === all.length - 1 ? { ...g, to: len } : g));
+    const out = [];
+    let restStart = from;
+    while (restStart > 0 && slots[restStart - 1] !== 'W') restStart--;
+    const onRest = from > 0 && slots[from - 1] !== 'W';
+    for (const rule of ruleset.rules) {
+      const needs = [];
+      if (rule.betweenRests) {
+        needs.push({ need: 'between', kinds: ['between'], tail: rest(rule.betweenRests.rest) });
+      } else if (rule.period >= H(24)) {
+        // Continuous rest, and for two-up drivers the further rest in blocks: one requirement.
+        if (rule.restBlocks || rule.restInBlocks) {
+          const { length, count } = rule.restBlocks || { length: 0, count: 0 };
+          let tail = repeat(rest(length).concat('W'), count);
+          if (rule.restInBlocks) tail = tail.concat(repeat(rest(rule.restInBlocks.block).concat('W'), Math.ceil(rule.restInBlocks.total / rule.restInBlocks.block)));
+          needs.push({ need: count > 1 || rule.restInBlocks ? 'blocks' : 'rest', kinds: ['rest'], tail });
+        }
+        if (rule.nightRests) {
+          needs.push({ need: 'night', kinds: ['night'], tail: rest(rule.nightRests.count * SLOTS_PER_DAY) });
+        }
+      }
+      for (const req of needs) {
+        const trial = (k) => {
+          const t = head.concat(new Array(k).fill('W'), req.tail);
+          // Unknown after the rests: periods running past here aren't judged.
+          return t.concat(new Array(SLOTS_PER_DAY).fill(null));
+        };
+        const run = (k) => {
+          const t = trial(k);
+          return check(t, rulesetId, { ...opts, only: rule.id, segments: segs(t.length) }).breaches
+            .filter((b) => req.kinds.includes(b.kind));
+        };
+        const key = (b) => `${b.kind}|${b.start}`;
+        // Breaches already on the sheets are shown there; only new ones count here.
+        const known = new Set(run(0).filter((b) => b.slots.every((i) => i < from) && b.end <= from).map(key));
+        const fresh = (k) => run(k).some((b) => !known.has(key(b)));
+        if (!fresh(NEXT_REST_SEARCH)) {
+          out.push({ rule, need: req.need, latest: null, onRest, restStart });
+          continue;
+        }
+        let lo = -1;
+        let hi = NEXT_REST_SEARCH;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (mid >= 0 && fresh(mid)) hi = mid;
+          else lo = mid;
+        }
+        out.push({ rule, need: req.need, latest: lo < 0 ? from : from + lo, late: lo < 0, onRest, restStart });
+      }
+    }
+    return out.sort((a, b) => (a.latest ?? Infinity) - (b.latest ?? Infinity));
+  }
+
   return {
     SLOT_MINUTES, SLOTS_PER_DAY, RULESETS, H,
-    check, plan, earliestStart, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
+    check, plan, earliestStart, nextRests, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
   };
 });
