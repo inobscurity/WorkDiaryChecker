@@ -8,6 +8,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 .fleet *{box-sizing:border-box;min-width:0}
+.fleet [hidden]{display:none!important}
 .fleet{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .fleet h1,.fleet h2,.fleet h3{margin:0;line-height:1.15;letter-spacing:-.01em}
 .fleet .sub{margin:2px 0 0;color:var(--muted);font-size:14px}
@@ -21,7 +22,7 @@
 .fleet .status.s-R,.fleet .status.s-B{color:var(--rest)}
 .fleet .zone{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:var(--panel);font-size:14px}
 .fleet .scroll{overflow-x:auto;container-type:inline-size}
-@container (max-width:400px){.changes th:nth-child(4),.changes td:nth-child(4){display:none}}
+@container (max-width:400px){.changes th:nth-child(4),.changes td:nth-child(4){display:none}.fleet .changes small.co-m{display:block}}
 
 /* Driver app */
 .drv{max-width:480px;margin:0 auto;padding:12px 16px 24px}
@@ -156,6 +157,18 @@
 .drv-item .who em{font-style:normal;font-size:11px;color:var(--work);font-weight:700}
 .drv-item small{color:var(--muted);font-size:12px}
 .drv-item .what{display:grid;justify-items:end;gap:2px;text-align:right}
+.co-row{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);text-align:left;font-size:15px}
+.co-row .co-go{color:var(--work);font-weight:700;font-size:14px;white-space:nowrap}
+.co-row.none .co-go{color:inherit}
+.co-row.none{border-color:var(--amber);background:var(--amber-bg);color:var(--amber)}
+.co-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.co-item{width:100%;min-height:60px;display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.co-item.sel{border-color:var(--work);box-shadow:inset 3px 0 0 var(--work)}
+.co-item .who{display:grid}
+.co-item small{color:var(--muted);font-size:13px}
+.changes small.co{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.changes small.co-m{display:none}
+.co-line .link{font-size:inherit}
 .dot{width:12px;height:12px;border-radius:50%;background:var(--rest)}
 .dot.s-W{background:var(--work);box-shadow:0 0 0 3px color-mix(in srgb,var(--work) 25%,transparent)}
 .bad{font-size:11px;font-weight:700;color:#fff;background:var(--red);border-radius:999px;padding:1px 7px;white-space:nowrap}

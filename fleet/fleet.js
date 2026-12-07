@@ -131,10 +131,10 @@
       blocks.forEach(([a, b], k) => {
         const start = epochAt(state, d, Math.round(a * 60));
         const end = epochAt(state, d, Math.round(b * 60));
-        events.push({ t: start, type: 'W', place: place(), rego: opts.rego });
+        events.push({ t: start, type: 'W', place: place(), rego: opts.rego, co: opts.co });
         move();
         const restType = opts.berth && k < blocks.length - 1 ? 'B' : 'R';
-        events.push({ t: end, type: restType, place: place(), rego: opts.rego });
+        events.push({ t: end, type: restType, place: place(), rego: opts.rego, co: opts.co });
       });
     }
     return events.filter((e) => e.t <= now).sort((x, y) => x.t - y.t);
@@ -147,14 +147,24 @@
     return blocks.map(([a, b]) => [h + a, h + b]);
   }
 
+  // A two-up partner's record, from the other driver's: same truck and places, driving while the
+  // other is in the berth and in the berth while the other drives.
+  function partnerEvents(events, co) {
+    const swap = { W: 'B', B: 'W', R: 'R' };
+    return events.map((e) => ({ ...e, type: swap[e.type], co }));
+  }
+
   function sampleDrivers(now) {
+    const lee = sampleEvents('NSW', 'hume', PATTERNS.twoUp, now, { rego: 'BH07RA', berth: true, co: 'Jordan Blake', daysOff: [3, 4], todayPattern: around('NSW', now, [[-7, -2], [3, 8]]) });
     return [
       { id: 'sam', name: 'Sam Nguyen', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce',
         events: sampleEvents('QLD', 'bruce', PATTERNS.day, now, { rego: 'XQ42LM', daysOff: [1, 2], todayPattern: around('QLD', now, [[-3.5, -0.75], [-0.5, 2]]) }) },
       { id: 'priya', name: 'Priya Shah', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell',
         events: sampleEvents('QLD', 'newell', PATTERNS.long, now, { rego: '128ZKT', daysOff: [3], endIn: 'NSW', todayPattern: around('QLD', now, [[-7.5, -1.75], [-1.5, 3]]) }) },
       { id: 'lee', name: 'Lee Walker', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
-        events: sampleEvents('NSW', 'hume', PATTERNS.twoUp, now, { rego: 'BH07RA', berth: true, daysOff: [3, 4], todayPattern: around('NSW', now, [[-7, -2], [3, 8]]) }) },
+        coDriver: { id: 'jordan', name: 'Jordan Blake' }, events: lee },
+      { id: 'jordan', name: 'Jordan Blake', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+        coDriver: { id: 'lee', name: 'Lee Walker' }, events: partnerEvents(lee, 'Lee Walker') },
       { id: 'ana', name: 'Ana Costa', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego',
         events: sampleEvents('QLD', 'warrego', PATTERNS.early, now, { rego: '559FTB', daysOff: [2] }) },
     ];
@@ -367,8 +377,8 @@
     const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
     if (!rows.length) return '<p class="empty">No work or rest changes on this day.</p>';
     const label = { W: 'Start work', R: 'Start rest', B: 'Rest in berth' };
-    return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>Vehicle</th></tr></thead><tbody>
-      ${rows.map((e) => `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}</td></tr>`).join('')}
+    return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th></tr></thead><tbody>
+      ${rows.map((e) => `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   }
 
@@ -500,6 +510,7 @@
         ${mode !== 'vehicle' ? `<label>Your name<input id="f-name" required maxlength="60" value="${esc(me && me.name)}" autocomplete="name"></label>` : ''}
         <label>Vehicle registration<input id="f-rego" required maxlength="9" value="${esc(me && me.rego)}" autocapitalize="characters"></label>
         ${mode !== 'vehicle' ? `<label>Work option<select id="f-option">${optionsHtml(me ? me.ruleset : 'standard-solo')}</select></label>
+        <label id="f-co-wrap"${me && RULESETS[me.ruleset].twoUp ? '' : ' hidden'}>Co-driver<select id="f-co">${coOptions(me)}</select></label>
         <label>Base time zone (state)<select id="f-zone">${statesHtml(me ? me.zone : 'QLD')}</select></label>
         <p class="hint">All times are recorded in your base time zone, even when you drive into another state.</p>` : ''}
         ${first ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with a sample fortnight of entries, to try it out</label>' : ''}
@@ -507,8 +518,46 @@
       </form>`;
     }
 
+    // The fleet's other drivers, for choosing a two-up co-driver.
+    function fleetDrivers(me) {
+      return sampleDrivers(nowMs()).filter((d) => !me || d.name !== me.name);
+    }
+    function coOptions(me) {
+      const cur = me && me.coDriver ? me.coDriver.id : '';
+      return `<option value="">Not chosen yet</option>${fleetDrivers(me).map((d) => `<option value="${esc(d.id)}"${d.id === cur ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}`;
+    }
+
+    function coPicker(me) {
+      const now = nowMs();
+      const cur = me.coDriver ? me.coDriver.id : '';
+      const items = fleetDrivers(me).map((d) => {
+        const x = analyse(d, now);
+        const paired = d.coDriver && d.coDriver.name !== me.name ? `Two-up with ${d.coDriver.name}` : RULESETS[d.ruleset].twoUp ? 'Two-up' : 'Solo';
+        return `<li><button type="button" class="co-item${d.id === cur ? ' sel' : ''}" data-co="${esc(d.id)}"${d.id === cur ? ' aria-pressed="true"' : ''}>
+          <span class="dot s-${x.state}"></span>
+          <span class="who"><b>${esc(d.name)}</b><small>${esc(d.rego)} · ${esc(paired)}</small></span>
+          <small class="what">${esc(stateText(x).split(' since')[0])}</small></button></li>`;
+      }).join('');
+      return `<div class="sheet-form co-pick"><h2>Co-driver</h2>
+        <p>Choose the driver you're working two-up with. Their name goes on your changes from now on.</p>
+        <ul class="co-list">${items}</ul>
+        <div class="form-buttons">${cur ? '<button type="button" class="ghost" id="co-clear">No co-driver</button>' : ''}<button type="button" class="ghost" id="f-cancel">Cancel</button></div></div>`;
+    }
+
     function render(reuse) {
       const me = loadMe();
+      if (me && sheetOpen === 'codriver') {
+        root.innerHTML = `<div class="drv">${coPicker(me)}</div>`;
+        const pick = (co) => { sheetOpen = null; saveMe({ ...me, coDriver: co }); };
+        root.querySelectorAll('[data-co]').forEach((b) => b.addEventListener('click', () => {
+          const d = fleetDrivers(me).find((x) => x.id === b.dataset.co);
+          pick({ id: d.id, name: d.name });
+        }));
+        const clear = root.querySelector('#co-clear');
+        if (clear) clear.addEventListener('click', () => pick(null));
+        root.querySelector('#f-cancel').addEventListener('click', () => { sheetOpen = null; render(); });
+        return;
+      }
       if (!me || sheetOpen) {
         root.innerHTML = `<div class="drv">${setupForm(me, me ? sheetOpen : 'setup')}</div>`;
         bindForm(me);
@@ -537,6 +586,7 @@
           <button class="chip" id="d-vehicle" type="button" aria-label="Change vehicle">${esc(me.rego)}</button>
           <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
         </header>
+        ${twoUp ? `<button type="button" class="co-row${me.coDriver ? '' : ' none'}" id="d-co"><span class="co-who">${me.coDriver ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
         ${restLocked('R') ? `<p class="moving">Moving at ${Math.round(avgSpeed())} km/h</p>` : ''}
         <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}${twoUp ? bigButton('B', 'Rest in berth', 'berth', a) : ''}</div>
@@ -575,6 +625,8 @@
       });
       root.querySelector('#d-vehicle').addEventListener('click', () => { sheetOpen = 'vehicle'; render(); });
       root.querySelector('#d-settings').addEventListener('click', () => { sheetOpen = 'settings'; render(); });
+      const coBtn = root.querySelector('#d-co');
+      if (coBtn) coBtn.addEventListener('click', () => { sheetOpen = 'codriver'; render(); });
       const sc = root.querySelector('.strip-scroll');
       const nowX = (a.nowSlot + (a.wn.min % SLOT_MIN) / SLOT_MIN) * px;
       // Keep the time now about four-fifths of the way across, unless the driver is looking back.
@@ -758,7 +810,8 @@
       let place = last ? last.place : route[0];
       // Simulated GPS: after a stretch of work the driver has reached the next stop.
       if (last && last.type !== 'R' && type !== 'B') place = nextStop(me.events, me.route);
-      me.events.push({ t: nowMs(), type, place, rego: me.rego });
+      const co = RULESETS[me.ruleset].twoUp && me.coDriver ? me.coDriver.name : undefined;
+      me.events.push({ t: nowMs(), type, place, rego: me.rego, co });
       saveMe(me);
     }
 
@@ -766,6 +819,9 @@
       const form = root.querySelector('#drv-form');
       const cancel = root.querySelector('#f-cancel');
       if (cancel) cancel.addEventListener('click', () => { sheetOpen = null; render(); });
+      const opt = root.querySelector('#f-option');
+      const coWrap = root.querySelector('#f-co-wrap');
+      if (opt && coWrap) opt.addEventListener('change', () => { coWrap.hidden = !RULESETS[opt.value].twoUp; });
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const v = (id) => { const x = root.querySelector(id); return x ? x.value.trim() : null; };
@@ -774,6 +830,11 @@
         next.rego = v('#f-rego').toUpperCase().replace(/\s+/g, '');
         if (v('#f-option') != null) next.ruleset = v('#f-option');
         if (v('#f-zone') != null) next.zone = v('#f-zone');
+        if (v('#f-option') != null) {
+          const id = RULESETS[next.ruleset].twoUp ? v('#f-co') : '';
+          const d = id && fleetDrivers(next).find((x) => x.id === id);
+          next.coDriver = d ? { id: d.id, name: d.name } : null;
+        }
         if (!me && root.querySelector('#f-sample').checked) {
           next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, nowMs(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
         }
@@ -835,7 +896,8 @@
         <section class="mgr-detail">
           <button type="button" class="link back" id="m-back">‹ All drivers</button>
           <header class="mgr-head"><div><h2>${esc(a.d.name)}</h2>
-            <p class="sub">${esc(a.d.rego)} · ${esc(RULESETS[a.d.ruleset].name)} · base ${esc(a.d.zone)}</p></div>
+            <p class="sub">${esc(a.d.rego)} · ${esc(RULESETS[a.d.ruleset].name)} · base ${esc(a.d.zone)}</p>
+            ${RULESETS[a.d.ruleset].twoUp ? `<p class="sub co-line">${a.d.coDriver ? `Two-up with ${list.some((x) => x.d.id === a.d.coDriver.id) ? `<button type="button" class="link" data-go="${esc(a.d.coDriver.id)}">${esc(a.d.coDriver.name)}</button>` : esc(a.d.coDriver.name)}` : 'Two-up: no co-driver chosen'}</p>` : ''}</div>
             <p class="status s-${a.state}">${esc(stateText(a))}</p></header>
           ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
           ${rings(a)}
@@ -853,6 +915,7 @@
         root.dataset.detail = 'on';
         render();
       }));
+      root.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { selected = b.dataset.go; view = TODAY; render(); }));
       root.querySelector('#m-back').addEventListener('click', () => { root.dataset.detail = ''; render(); });
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
