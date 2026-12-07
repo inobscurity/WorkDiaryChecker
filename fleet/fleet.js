@@ -554,7 +554,8 @@
   // Alarm steps before the end of a work stretch: minutes left, and the colour the screen flashes.
   const ALARMS = [[30, 'orange'], [15, 'red'], [10, 'red'], [5, 'red']];
   // Above walking pace REST can't be chosen: the vehicle has to be stopped, though the driver may be
-  // walking around with the phone. Two-up drivers too: they start rest before the vehicle moves.
+  // walking around with the phone. Two-up drivers too: the co-driver goes into the berth before the
+  // vehicle moves, and can then come out and go back while it's moving.
   const REST_LOCK_KMH = 7;
   // The lock uses the average GPS speed over this many seconds, leaving out the highest readings, so
   // jumps in the GPS fix (common when parked near buildings or under a shed roof) don't lock REST.
@@ -684,7 +685,7 @@
       const twoUp = RULESETS[me.ruleset].twoUp;
       // Above walking pace the vehicle is moving: a two-up driver on rest is in the berth, and a
       // solo driver on rest must really be working, so the app asks them to start work.
-      const moving = avgSpeed() > REST_LOCK_KMH;
+      const moving = trackMove();
       if (moving && a.state === 'R' && !twoUp && !movePrompted) {
         movePrompted = true;
         beep(true);
@@ -849,15 +850,27 @@
 
     // ---- Two taps to change, and no REST while moving ----
 
+    // Whether the driver was on rest when the vehicle started moving: a two-up co-driver who went
+    // into the berth while it was stopped. They can come out (Work) and go back (Rest) while it's
+    // still moving. Anyone else needs the vehicle stopped to start rest.
+    let movingFromRest = null; // null while stopped
+    function trackMove() {
+      const mv = avgSpeed() > REST_LOCK_KMH;
+      if (!mv) movingFromRest = null;
+      else if (movingFromRest === null) movingFromRest = !!(lastA && lastA.state === 'R');
+      return mv;
+    }
+    const berthReturn = () => !!(movingFromRest && lastA && RULESETS[lastA.d.ruleset].twoUp);
+
     function restLocked(act) {
-      return act === 'R' && avgSpeed() > REST_LOCK_KMH;
+      return act === 'R' && trackMove() && !berthReturn();
     }
 
     function bigButton(act, label, cls, a) {
       const on = a.state === act;
       const locked = restLocked(act) && !on;
       const arm = armed && armed.act === act && armed.until > Date.now();
-      const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : '';
+      const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : act === 'R' && !on && trackMove() && berthReturn() ? 'Back to the berth' : '';
       return `<button type="button" class="big ${cls}${on ? ' on' : ''}${arm ? ' armed' : ''}" data-act="${act}"${locked ? ' disabled' : ''}${on ? ' aria-pressed="true"' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`;
     }
 
@@ -1011,6 +1024,7 @@
     // A GPS reading each second. Redraw only when the lock changes; otherwise just update the readout.
     setInterval(() => {
       addReading(gpsReading());
+      trackMove();
       if (sheetOpen) return;
       if ((avgSpeed() > REST_LOCK_KMH) !== movingShown) render(true);
       const g = root.querySelector('#d-gps');
