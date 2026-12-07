@@ -81,6 +81,32 @@
 @container (max-width:620px){.sheet-hours .h1{visibility:hidden}}
 @container (max-width:380px){.sheet-hours .h3:not(.h6){visibility:hidden}}
 
+/* The driver's strip: 6 hours on screen, dragged sideways */
+.strip{display:grid;grid-template-columns:44px minmax(0,1fr);border:1px solid var(--line);border-radius:10px;padding:4px 0 6px 6px;background:var(--bg)}
+.strip-rows{display:grid;grid-template-rows:22px 36px 36px;font-size:12px;font-weight:700}
+.strip-rows span{display:flex;align-items:center}
+.strip-rows span:first-child{grid-row:2;color:var(--work)}
+.strip-rows span:last-child{grid-row:3;color:var(--rest)}
+.strip-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x;cursor:grab;overscroll-behavior-x:contain}
+.strip-scroll::-webkit-scrollbar{display:none}
+.strip-scroll.dragging{cursor:grabbing}
+.strip-svg{display:block}
+.strip-svg .strip-bg{fill:var(--bg)}
+.strip-svg .g-h{stroke:var(--line);stroke-width:1}
+.strip-svg .g-6{stroke:var(--muted);stroke-width:1;opacity:.6}
+.strip-svg .g-day{stroke:var(--ink);stroke-width:1.5}
+.strip-svg .g-q{stroke:var(--line);stroke-width:1}
+.strip-svg .g-mid{stroke:var(--line);stroke-width:1}
+.strip-svg .future{fill:var(--future)}
+.strip-svg .pen{fill:none;stroke:var(--rest);stroke-width:3.5;stroke-linejoin:round}
+.strip-svg .pen-red{stroke:var(--red);stroke-width:4}
+.strip-svg .now{stroke:var(--red);stroke-width:2;stroke-dasharray:3 3}
+.strip-svg text{font-size:12px;fill:var(--muted)}
+.strip-svg .t-day{font-weight:700;fill:var(--ink)}
+.strip-foot{display:flex;justify-content:space-between;gap:10px;margin-top:4px;font-size:12px;color:var(--muted)}
+.day-title{display:grid;justify-items:center}
+.day-title small{font-size:12px;color:var(--muted)}
+
 /* Changes table */
 .changes{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}
 .changes th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}

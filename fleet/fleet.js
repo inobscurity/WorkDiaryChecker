@@ -304,6 +304,50 @@
     </div>`;
   }
 
+  // The driver's sheet: one continuous strip from the first day held to now, drawn at `px` pixels
+  // per 15 minutes so about 6 hours fit on screen. It scrolls sideways.
+  function strip(a, px) {
+    const total = (TODAY + 1) * SPD;
+    const W = Math.round(total * px);
+    const bad = new Set();
+    for (const b of a.result.breaches) for (const i of b.slots) bad.add(i);
+    const y = (i) => (a.slots[i] === 'W' ? 40 : 76);
+    let d = '';
+    let prev = null;
+    for (let i = 0; i <= a.nowSlot && i < total; i++) {
+      const yy = y(i);
+      const x = (i * px).toFixed(1);
+      d += prev == null ? `M${x} ${yy}` : yy !== prev ? ` L${x} ${prev} L${x} ${yy}` : '';
+      prev = yy;
+    }
+    const nowX = (a.nowSlot + (a.wn.min % SLOT_MIN) / SLOT_MIN) * px;
+    d += ` L${nowX.toFixed(1)} ${prev}`;
+    let red = '';
+    for (let i = 0; i <= a.nowSlot; i++) {
+      if (bad.has(i) && a.slots[i] === 'W') red += `<line x1="${(i * px).toFixed(1)}" y1="40" x2="${((i + 1) * px).toFixed(1)}" y2="40" class="pen-red"/>`;
+    }
+    let grid = '';
+    for (let h = 0; h <= total / 4; h++) {
+      const x = (h * 4 * px).toFixed(1);
+      const hr = h % 24;
+      const cls = hr === 0 ? 'g-day' : hr % 6 ? 'g-h' : 'g-6';
+      grid += `<line x1="${x}" y1="${hr === 0 ? 0 : 22}" x2="${x}" y2="94" class="${cls}"/>`;
+      for (const q of [1, 2, 3]) grid += `<line x1="${((h * 4 + q) * px).toFixed(1)}" y1="${q === 2 ? 52 : 54}" x2="${((h * 4 + q) * px).toFixed(1)}" y2="58" class="g-q"/>`;
+      const label = hr === 0 ? dayName(a.day0 + h / 24) : hr === 12 ? 'Noon' : String(hr > 12 ? hr - 12 : hr);
+      // The date at midnight takes the room of the first hour labels after it.
+      if (hr === 0 || hr * 4 * px > 96) grid += `<text x="${(+x + 3).toFixed(1)}" y="15" class="${hr === 0 ? 't-day' : 't-h'}">${esc(label)}</text>`;
+    }
+    return `<div class="strip"><div class="strip-rows"><span>Work</span><span>Rest</span></div>
+      <div class="strip-scroll" aria-label="Work and rest, 6 hours at a time. Drag sideways to look back.">
+      <svg width="${W}" height="94" viewBox="0 0 ${W} 94" class="strip-svg">
+        <rect x="0" y="22" width="${W}" height="72" class="strip-bg"/>
+        <line x1="0" y1="58" x2="${W}" y2="58" class="g-mid"/>${grid}
+        <rect x="${nowX.toFixed(1)}" y="22" width="${(W - nowX).toFixed(1)}" height="72" class="future"/>
+        <path d="${d}" class="pen"/>${red}
+        <line x1="${nowX.toFixed(1)}" y1="22" x2="${nowX.toFixed(1)}" y2="94" class="now"/>
+      </svg></div></div>`;
+  }
+
   // The work and rest changes on one day, with times on the base-zone clock.
   function changes(a, dayIdx) {
     const dayStart = epochAt(a.d.zone, a.day0 + dayIdx, 0);
@@ -388,6 +432,12 @@
   function mountDriver(root) {
     let view = TODAY;
     let sheetOpen = null; // 'setup' | 'vehicle' | 'settings'
+    // The strip follows the time now until the driver drags it, and goes back to following
+    // after two minutes untouched, or when they tap Now.
+    let follow = true;
+    let touchedAt = 0;
+    let scrollX = null;
+    let lastA = null;
 
     function setupForm(me, mode) {
       const first = mode === 'setup';
@@ -404,14 +454,24 @@
       </form>`;
     }
 
-    function render() {
+    function render(reuse) {
       const me = loadMe();
       if (!me || sheetOpen) {
         root.innerHTML = `<div class="drv">${setupForm(me, me ? sheetOpen : 'setup')}</div>`;
         bindForm(me);
         return;
       }
-      const a = analyse(me, Date.now());
+      const a = reuse === true && lastA ? lastA : analyse(me, Date.now());
+      lastA = a;
+      const old = root.querySelector('.strip-scroll');
+      if (old) scrollX = old.scrollLeft;
+      if (!follow && Date.now() - touchedAt > 120000) follow = true;
+      if (follow) view = TODAY;
+      // 6 hours (24 blocks) across the strip.
+      const stripW = Math.max(200, Math.min(448, (root.clientWidth || 390)) - 32 - 44);
+      const px = stripW / 24;
+      let dayWork = 0;
+      for (let q = 0; q < SPD; q++) if (a.slots[view * SPD + q] === 'W') dayWork++;
       const twoUp = RULESETS[me.ruleset].twoUp;
       const today = breachesOn(a, TODAY);
       const lastEv = me.events[me.events.length - 1];
@@ -433,17 +493,78 @@
         ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
         ${today.length ? `<div class="alert"><b>${today.length} breach${today.length === 1 ? '' : 'es'} today</b>${today.slice(0, 2).map((b) => `<p>${esc(b.message)}</p>`).join('')}</div>` : ''}
         <div class="day-nav"><button type="button" class="icon" id="d-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
-          <h2>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))}</h2>
+          <div class="day-title"><h2>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))}</h2><small>Work ${hm(dayWork * SLOT_MIN)} this day</small></div>
           <button type="button" class="icon" id="d-next" ${view >= TODAY ? 'disabled' : ''} aria-label="Day after">›</button></div>
-        ${sheet(a, view)}
+        ${strip(a, px)}
+        <div class="strip-foot"><span>Drag the sheet to look back</span>${follow ? '' : '<button type="button" class="link" id="d-now">Back to now</button>'}</div>
         ${changes(a, view)}
         <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
       </div>`;
       root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => change(b.dataset.act)));
       root.querySelector('#d-vehicle').addEventListener('click', () => { sheetOpen = 'vehicle'; render(); });
       root.querySelector('#d-settings').addEventListener('click', () => { sheetOpen = 'settings'; render(); });
-      root.querySelector('#d-prev').addEventListener('click', () => { view--; render(); });
-      root.querySelector('#d-next').addEventListener('click', () => { view++; render(); });
+      const sc = root.querySelector('.strip-scroll');
+      const nowX = (a.nowSlot + (a.wn.min % SLOT_MIN) / SLOT_MIN) * px;
+      // Keep the time now about four-fifths of the way across, unless the driver is looking back.
+      sc.scrollLeft = follow || scrollX == null ? nowX - stripW * 0.8 : scrollX;
+      const toDay = (d) => {
+        follow = false;
+        touchedAt = Date.now();
+        view = d;
+        sc.scrollLeft = (d * SPD + SPD / 2) * px - stripW / 2;
+        render(true);
+      };
+      root.querySelector('#d-prev').addEventListener('click', () => toDay(view - 1));
+      root.querySelector('#d-next').addEventListener('click', () => toDay(view + 1));
+      const nowBtn = root.querySelector('#d-now');
+      if (nowBtn) nowBtn.addEventListener('click', () => { follow = true; render(true); });
+      const touched = () => {
+        touchedAt = Date.now();
+        if (follow) {
+          follow = false;
+          const foot = root.querySelector('.strip-foot');
+          if (foot && !foot.querySelector('#d-now')) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'link';
+            b.id = 'd-now';
+            b.textContent = 'Back to now';
+            b.addEventListener('click', () => { follow = true; render(true); });
+            foot.append(b);
+          }
+        }
+      };
+      sc.addEventListener('touchstart', touched, { passive: true });
+      sc.addEventListener('wheel', touched, { passive: true });
+      // With a mouse, press and drag to move the sheet, as with a finger.
+      let drag = null;
+      sc.addEventListener('pointerdown', (e) => {
+        touched();
+        if (e.pointerType !== 'mouse') return;
+        drag = { x: e.clientX, left: sc.scrollLeft };
+        sc.setPointerCapture(e.pointerId);
+        sc.classList.add('dragging');
+      });
+      sc.addEventListener('pointermove', (e) => {
+        if (drag) sc.scrollLeft = drag.left - (e.clientX - drag.x);
+      });
+      const endDrag = () => { drag = null; sc.classList.remove('dragging'); };
+      sc.addEventListener('pointerup', endDrag);
+      sc.addEventListener('pointercancel', endDrag);
+      // The day in the middle of the strip is the one the title and changes table show.
+      let settle = 0;
+      sc.addEventListener('scroll', () => {
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          if (follow) return;
+          const mid = Math.floor((sc.scrollLeft + stripW / 2) / px / SPD);
+          const d = Math.max(0, Math.min(TODAY, mid));
+          if (d !== view) {
+            view = d;
+            render(true);
+          }
+        }, 150);
+      });
       root.querySelector('#d-reset').addEventListener('click', () => saveMe(null));
       const undo = root.querySelector('#d-undo');
       if (undo) undo.addEventListener('click', () => { me.events.pop(); saveMe(me); });
