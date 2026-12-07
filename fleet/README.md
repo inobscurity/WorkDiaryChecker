@@ -33,6 +33,7 @@ All times are counted on the clock of the driver's base state, even when the dri
 - Alarms that sound when the app is in the background or the phone is locked (native notifications), and GPS speed for the REST lock.
 - Phone GPS, including in the background, with reverse geocoding to place names. It also needs offline recording that syncs later.
 - A map tile provider for the manager map.
+- In-app voice calls from the manager's console to the driver app (WebRTC, with call setup and a voice relay on the fleet's own server), falling back to the driver's mobile number. Ringing a closed app uses Apple's and Google's push notifications.
 - An SMS service, with the escalation run on the server so texts go even when no console is open.
 - Drivers' consent and a privacy policy for location tracking.
 - NHVR approval as an electronic work diary (EWD) if it is to replace the written work diary. Without approval it can only be a fatigue monitoring aid alongside the written diary.
