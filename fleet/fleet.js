@@ -61,6 +61,16 @@
     }
     return t;
   }
+  // The mock-up's clock. "Skip to next alarm" moves it forward; a real app uses the phone's clock.
+  const CLOCK = 'fleet-mockup-clock';
+  let clockOffset = 0;
+  try { clockOffset = +localStorage.getItem(CLOCK) || 0; } catch (e) { /* no storage: real time */ }
+  const nowMs = () => Date.now() + clockOffset;
+  function setClock(off) {
+    clockOffset = off;
+    try { if (off) localStorage.setItem(CLOCK, String(off)); else localStorage.removeItem(CLOCK); } catch (e) { /* kept in memory */ }
+  }
+  window.addEventListener('storage', (e) => { if (e.key === CLOCK) clockOffset = +e.newValue || 0; });
   const dayName = (day) => new Date(day * 86400000).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
   // ---- Storage --------------------------------------------------------------------------------
@@ -191,7 +201,9 @@
       const s = E.earliestStart(slots, d.ruleset, nowSlot + 1);
       if (s >= 0) resume = fmtTime(s).split(' ').pop();
     }
-    const stretch = { done: contig * SLOT_MIN, left, next, over: next && next.overNow, resume };
+    // The moment the stretch must end: the start of the first block that has to be rest.
+    const stopEpoch = next ? epochAt(d.zone, day0 + Math.floor(next.stopAt / SPD), (next.stopAt % SPD) * SLOT_MIN) : null;
+    const stretch = { done: contig * SLOT_MIN, left, next, over: next && next.overNow, resume, stopEpoch };
 
     // 2. Work in the current 24-hour period, counted from the end of the last major rest.
     const rule24 = ruleset.rules.find((r) => r.period === H(24) && r.maxWork != null);
@@ -429,7 +441,12 @@
 
   // ---- Driver app ---------------------------------------------------------------------------
 
-  function mountDriver(root) {
+  // Alarm steps before the end of a work stretch: minutes left, and the colour the screen flashes.
+  const ALARMS = [[30, 'orange'], [15, 'red'], [10, 'red'], [5, 'red']];
+  // Above this speed REST can't be chosen: the driver has to stop first. Resting in a berth is still allowed.
+  const REST_LOCK_KMH = 20;
+
+  function mountDriver(root, opts = {}) {
     let view = TODAY;
     let sheetOpen = null; // 'setup' | 'vehicle' | 'settings'
     // The strip follows the time now until the driver drags it, and goes back to following
@@ -438,6 +455,13 @@
     let touchedAt = 0;
     let scrollX = null;
     let lastA = null;
+    let armed = null; // { act, until }: the first of the two taps a change needs
+    let armTimer = 0;
+    let speed = 0; // km/h. Simulated here; a real app reads it from the phone's GPS.
+    const fired = new Set(); // alarm steps already given, as 'stopEpoch:minutes'
+    let alarmEl = null;
+    let beepTimer = 0;
+    let audio = null;
 
     function setupForm(me, mode) {
       const first = mode === 'setup';
@@ -461,11 +485,11 @@
         bindForm(me);
         return;
       }
-      const a = reuse === true && lastA ? lastA : analyse(me, Date.now());
+      const a = reuse === true && lastA ? lastA : analyse(me, nowMs());
       lastA = a;
       const old = root.querySelector('.strip-scroll');
       if (old) scrollX = old.scrollLeft;
-      if (!follow && Date.now() - touchedAt > 120000) follow = true;
+      if (!follow && nowMs() - touchedAt > 120000) follow = true;
       if (follow) view = TODAY;
       // 6 hours (24 blocks) across the strip.
       const stripW = Math.max(200, Math.min(448, (root.clientWidth || 390)) - 32 - 44);
@@ -475,7 +499,9 @@
       const twoUp = RULESETS[me.ruleset].twoUp;
       const today = breachesOn(a, TODAY);
       const lastEv = me.events[me.events.length - 1];
-      const canUndo = lastEv && Date.now() - lastEv.t < 5 * 60000;
+      const canUndo = lastEv && nowMs() - lastEv.t < 5 * 60000;
+      // Minutes until this work stretch has to end, to the minute.
+      const toStop = a.state === 'W' && a.stretch.stopEpoch ? Math.ceil((a.stretch.stopEpoch - nowMs()) / 60000) : null;
       root.innerHTML = `<div class="drv">
         <header class="drv-top">
           <div><h1>${esc(me.name)}</h1><p class="sub">${esc(RULESETS[me.ruleset].name)} · ${esc(me.zone)} time</p></div>
@@ -483,13 +509,11 @@
           <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
         </header>
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
-        <div class="btns">
-          <button type="button" class="big work${a.state === 'W' ? ' on' : ''}" data-act="W">Work</button>
-          <button type="button" class="big rest${a.state === 'R' ? ' on' : ''}" data-act="R">Rest</button>
-          ${twoUp ? `<button type="button" class="big berth${a.state === 'B' ? ' on' : ''}" data-act="B">Rest in berth</button>` : ''}
-        </div>
+        ${speed ? `<p class="moving">Moving at ${speed} km/h</p>` : ''}
+        <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}${twoUp ? bigButton('B', 'Rest in berth', 'berth', a) : ''}</div>
+        <p class="tap-hint">Tap twice to change</p>
         ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
-        ${a.stretch.left != null && a.state === 'W' ? `<p class="next${a.stretch.left <= 30 ? ' soon' : ''}">${a.stretch.over ? 'Over a limit: rest now.' : `Rest needed in ${hm(a.stretch.left)}, by ${esc(wall(me.zone, Date.now() + a.stretch.left * 60000).text)}.`}</p>` : ''}
+        ${toStop != null ? `<p class="next${toStop <= 30 ? ' soon' : ''}">${a.stretch.over || toStop <= 0 ? 'Over a limit: rest now.' : `Rest needed in ${hm(toStop)}, by ${esc(wall(me.zone, a.stretch.stopEpoch).text)}.`}</p>` : ''}
         ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
         ${today.length ? `<div class="alert"><b>${today.length} breach${today.length === 1 ? '' : 'es'} today</b>${today.slice(0, 2).map((b) => `<p>${esc(b.message)}</p>`).join('')}</div>` : ''}
         <div class="day-nav"><button type="button" class="icon" id="d-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
@@ -498,9 +522,26 @@
         ${strip(a, px)}
         <div class="strip-foot"><span>Drag the sheet to look back</span>${follow ? '' : '<button type="button" class="link" id="d-now">Back to now</button>'}</div>
         ${changes(a, view)}
+        <div class="demo"><h3>Mock-up controls</h3>
+          <p>A real app reads the speed from the phone's GPS.</p>
+          <div class="seg" role="group" aria-label="Simulated speed">${[0, 60, 100].map((v) => `<button type="button" data-speed="${v}" aria-pressed="${speed === v}">${v ? `${v} km/h` : 'Stopped'}</button>`).join('')}</div>
+          <button type="button" class="ghost" id="d-skip" ${toStop != null && toStop >= 5 ? '' : 'disabled'}>Skip to next rest alarm</button>
+          ${clockOffset ? `<p>The clock is ${hm(clockOffset / 60000)} ahead. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
+        </div>
         <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
       </div>`;
-      root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => change(b.dataset.act)));
+      root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => tap(b.dataset.act, a)));
+      root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { speed = +b.dataset.speed; render(true); }));
+      root.querySelector('#d-skip').addEventListener('click', () => skipToAlarm());
+      const clk = root.querySelector('#d-clock');
+      if (clk) clk.addEventListener('click', () => {
+        // Changes made in the skipped-ahead time haven't happened yet, so they go.
+        me.events = me.events.filter((e) => e.t <= Date.now());
+        setClock(0);
+        fired.clear();
+        hideAlarm();
+        saveMe(me);
+      });
       root.querySelector('#d-vehicle').addEventListener('click', () => { sheetOpen = 'vehicle'; render(); });
       root.querySelector('#d-settings').addEventListener('click', () => { sheetOpen = 'settings'; render(); });
       const sc = root.querySelector('.strip-scroll');
@@ -509,7 +550,7 @@
       sc.scrollLeft = follow || scrollX == null ? nowX - stripW * 0.8 : scrollX;
       const toDay = (d) => {
         follow = false;
-        touchedAt = Date.now();
+        touchedAt = nowMs();
         view = d;
         sc.scrollLeft = (d * SPD + SPD / 2) * px - stripW / 2;
         render(true);
@@ -519,7 +560,7 @@
       const nowBtn = root.querySelector('#d-now');
       if (nowBtn) nowBtn.addEventListener('click', () => { follow = true; render(true); });
       const touched = () => {
-        touchedAt = Date.now();
+        touchedAt = nowMs();
         if (follow) {
           follow = false;
           const foot = root.querySelector('.strip-foot');
@@ -565,9 +606,117 @@
           }
         }, 150);
       });
-      root.querySelector('#d-reset').addEventListener('click', () => saveMe(null));
+      root.querySelector('#d-reset').addEventListener('click', () => { setClock(0); fired.clear(); hideAlarm(); saveMe(null); });
       const undo = root.querySelector('#d-undo');
       if (undo) undo.addEventListener('click', () => { me.events.pop(); saveMe(me); });
+      checkAlarms();
+    }
+
+    // ---- Two taps to change, and no REST while moving ----
+
+    function restLocked(act) {
+      return act === 'R' && speed > REST_LOCK_KMH;
+    }
+
+    function bigButton(act, label, cls, a) {
+      const on = a.state === act;
+      const locked = restLocked(act);
+      const arm = armed && armed.act === act && armed.until > Date.now();
+      const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : '';
+      return `<button type="button" class="big ${cls}${on ? ' on' : ''}${arm ? ' armed' : ''}" data-act="${act}"${locked ? ' disabled' : ''}${on ? ' aria-pressed="true"' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`;
+    }
+
+    function tap(act, a) {
+      unlockAudio();
+      if (a.state === act || restLocked(act)) return;
+      if (armed && armed.act === act && armed.until > Date.now()) {
+        armed = null;
+        clearTimeout(armTimer);
+        if (act !== 'W') hideAlarm();
+        change(act);
+        return;
+      }
+      armed = { act, until: Date.now() + 3000 };
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => { armed = null; render(true); }, 3000);
+      render(true);
+    }
+
+    // ---- Rest alarms ----
+
+    function unlockAudio() {
+      try {
+        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+        if (audio.state === 'suspended') audio.resume();
+      } catch (e) { audio = null; }
+    }
+
+    function beep(urgent) {
+      if (!audio || audio.state !== 'running') return;
+      const t0 = audio.currentTime;
+      [0, 0.22, ...(urgent ? [0.44] : [])].forEach((dt, k) => {
+        const o = audio.createOscillator();
+        const g = audio.createGain();
+        o.type = 'square';
+        o.frequency.value = urgent ? (k % 2 ? 1320 : 990) : 880;
+        g.gain.setValueAtTime(0.0001, t0 + dt);
+        g.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.16);
+        o.connect(g).connect(audio.destination);
+        o.start(t0 + dt);
+        o.stop(t0 + dt + 0.18);
+      });
+    }
+
+    function showAlarm(minutes, colour) {
+      hideAlarm();
+      const host = opts.host || document.body;
+      alarmEl = document.createElement('div');
+      alarmEl.className = `alarm alarm-${colour}${opts.host ? ' in-host' : ''}`;
+      alarmEl.setAttribute('role', 'alertdialog');
+      alarmEl.setAttribute('aria-live', 'assertive');
+      alarmEl.innerHTML = `<button type="button" class="alarm-msg"><span class="alarm-big">${minutes} minute${minutes === 1 ? '' : 's'} until next rest</span><span class="alarm-small">Tap to stop the alarm</span></button>`;
+      alarmEl.addEventListener('click', hideAlarm);
+      host.append(alarmEl);
+      alarmEl.querySelector('button').focus({ preventScroll: true });
+      const urgent = colour === 'red';
+      beep(urgent);
+      beepTimer = setInterval(() => beep(urgent), 1500);
+      if (navigator.vibrate) navigator.vibrate(urgent ? [400, 150, 400, 150, 400] : [500, 200, 500]);
+    }
+
+    function hideAlarm() {
+      clearInterval(beepTimer);
+      if (alarmEl) alarmEl.remove();
+      alarmEl = null;
+      if (navigator.vibrate) navigator.vibrate(0);
+    }
+
+    // Give the alarm for the most urgent step passed, once per step, while the driver is on work.
+    function checkAlarms() {
+      const a = lastA;
+      if (!a || a.state !== 'W' || !a.stretch.stopEpoch) { hideAlarm(); return; }
+      const left = (a.stretch.stopEpoch - nowMs()) / 60000;
+      if (left <= 0) return;
+      const passed = ALARMS.filter(([m]) => left <= m);
+      if (!passed.length) return;
+      const [m, colour] = passed[passed.length - 1];
+      const key = `${a.stretch.stopEpoch}:${m}`;
+      if (fired.has(key)) return;
+      passed.forEach(([x]) => fired.add(`${a.stretch.stopEpoch}:${x}`));
+      showAlarm(Math.max(1, Math.ceil(left)), colour);
+    }
+
+    // Mock-up only: move the clock to just past the next alarm step.
+    function skipToAlarm() {
+      unlockAudio();
+      const a = lastA;
+      if (!a || a.state !== 'W' || !a.stretch.stopEpoch) return;
+      const left = a.stretch.stopEpoch - nowMs();
+      const step = ALARMS.find(([m]) => left > m * 60000);
+      if (!step) return;
+      setClock(clockOffset + left - step[0] * 60000 + 2000);
+      window.dispatchEvent(new Event('fleet-change')); // both apps redraw at the new time
     }
 
     function change(type) {
@@ -578,7 +727,7 @@
       let place = last ? last.place : route[0];
       // Simulated GPS: after a stretch of work the driver has reached the next stop.
       if (last && last.type !== 'R' && type !== 'B') place = nextStop(me.events, me.route);
-      me.events.push({ t: Date.now(), type, place, rego: me.rego });
+      me.events.push({ t: nowMs(), type, place, rego: me.rego });
       saveMe(me);
     }
 
@@ -595,7 +744,7 @@
         if (v('#f-option') != null) next.ruleset = v('#f-option');
         if (v('#f-zone') != null) next.zone = v('#f-zone');
         if (!me && root.querySelector('#f-sample').checked) {
-          next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, Date.now(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
+          next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, nowMs(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
         }
         sheetOpen = null;
         saveMe(next);
@@ -606,6 +755,7 @@
     window.addEventListener('fleet-change', render);
     window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
     setInterval(() => { if (!sheetOpen) render(); }, 30000);
+    setInterval(() => { if (!sheetOpen) checkAlarms(); }, 5000);
   }
 
   // ---- Manager app --------------------------------------------------------------------------
@@ -628,7 +778,7 @@
     }
 
     function render() {
-      const now = Date.now();
+      const now = nowMs();
       const list = drivers(now).map((d) => ({ d, a: analyse(d, now) }));
       if (!selected || !list.some((x) => x.d.id === selected)) selected = list[0].d.id;
       const cur = list.find((x) => x.d.id === selected);

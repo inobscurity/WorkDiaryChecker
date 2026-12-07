@@ -3,6 +3,10 @@
 A first working mock-up of two apps built on the Work Diary Checker's rules engine (`../rules.js`):
 
 - `driver.html`: the driver app. On first start it asks for the driver's name, vehicle registration, work option and base state. The main screen has WORK and REST buttons (plus REST IN BERTH for two-up options), a live day sheet and a table of work/rest changes with locations. Tap the registration to change vehicle; ⋯ changes the work option or base state.
+
+  - WORK, REST and REST IN BERTH each need two taps: the first arms the button ("Tap again to confirm") for 3 seconds.
+  - REST can't be chosen above 20 km/h ("Stop the vehicle first"). REST IN BERTH stays available for two-up drivers.
+  - Rest alarms while on work: 30 minutes before the stretch has to end, the whole screen flashes orange with a beep and "30 minutes until next rest". At 15, 10 and 5 minutes it flashes red. Tapping the message stops it, and confirming rest clears it.
 - `manager.html`: the manager web app. It lists each driver, and for the selected driver shows:
   - three rings: work left until the next required rest, work in the current 24-hour period, and work in the last 7 days, each against the option's limit
   - a map of the last 24 hours: solid while on work, dashed while resting in a moving berth
@@ -14,11 +18,13 @@ All times are counted on the clock of the driver's base state, even when the dri
 ## What the mock-up fakes
 
 - Everything runs in one browser. The driver set up in `driver.html` shows in `manager.html` when both are open in the same browser. The other drivers are sample data generated around the time now.
+- Speed is set with the mock-up controls under the driver screen, and "Skip to next rest alarm" moves the mock-up's clock forward. "Back to the real time" removes changes made in the skipped time.
 - Locations are simulated stops along a few highways, and the map is drawn rather than using map tiles.
 
 ## What a real build needs
 
 - A server and database that both apps sync with, with sign-in for drivers and managers, and fleets kept separate.
+- Alarms that sound when the app is in the background or the phone is locked (native notifications), and GPS speed for the REST lock.
 - Phone GPS, including in the background, with reverse geocoding to place names. It also needs offline recording that syncs later.
 - A map tile provider for the manager map.
 - Drivers' consent and a privacy policy for location tracking.
