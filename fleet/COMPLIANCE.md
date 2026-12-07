@@ -100,7 +100,40 @@ None of these can be met by a front-end mock-up. They are listed so the server b
 | Device-agnostic approval: the app on drivers' own phones, with the make, model and OS recorded | Built (recording) / Approval |
 | Testing and approval by the NHVR; listing on the EWD register | Approval |
 
-## Not covered
+## Phone apps on drivers' own devices (device-agnostic approval)
 
-- **Gen 2.0 EWDs**: the introduction says nothing changes for current EWDs yet. Alternative Compliance Hours (ACH) aren't in the rules engine. The Gen 2.0 System Specification hasn't been released, and it is the one document that would change this list.
-- **TCA telematics (National Telematics Framework, TMA, IAP, TAP)**: these cover vehicle telematics for access schemes, not work diaries, so none applies to an EWD now. A later integration could share GPS and vehicle data with a TMA-certified telematics unit.
+The addendum (November 2021) allows approval of the software alone, without naming devices, on these conditions:
+
+- The app is distributed through the Apple App Store and/or Google Play, or another channel the NHVR accepts. A web page on our own hosting would not meet this, so the driver app needs to be built as a store app. One way is to wrap this code with Capacitor.
+- The provider sets minimum device specifications, and the app refuses to run on a device below them, at download and/or at login.
+- The Compliance View and the report show the device's make, model and operating system. The mock-up does this already.
+
+The Standards also require:
+
+- the clock to re-establish the time after power loss (s 6)
+- data stored on the device to be encrypted, and not viewable by unauthorised users (s 18)
+- the record to be available to an authorised officer at the roadside without a connection
+- the data transfer API to be served over HTTPS under `/ewdapi/`
+
+Good practice that the documents don't spell out. It will help in testing, and a store app can do it where a web page can't:
+
+- detect rooted or jailbroken phones and mock-location apps
+- check the phone's clock against server or GNSS time; the mock-up only catches the clock going backwards
+- sign the stored entries so tampering shows
+- have an independent penetration test
+
+## Points to raise with the NHVR
+
+- **Rest lock above 7 km/h.** The Standards have the driver declare work and rest themselves. The app never records work automatically: a solo driver moving on rest is asked to tap Work. But blocking a Rest entry while moving goes further than the Standards. With GPS error, it could stop a driver recording rest they really took. Ask whether this is acceptable, or whether it should warn rather than block.
+
+## Gen 2.0 and TCA
+
+From *Introduction of Generation 2.0 Electronic Work Diaries* (27 August 2026):
+
+- The NHVR developed Gen 2.0 with TCA. It is a new EWD System Specification with new testing, assessment and governance arrangements.
+- A Gen 2.0 system is approved separately, through a new application, assessment and testing process and a new Certificate of Approval. Approvals under the 2021 Standards stay valid, so approving under 2021 first means applying again for Gen 2.0 later.
+- Gen 2.0 adds interoperability between providers, portability of drivers' records, better management of driver registration and identity, and new data-sharing arrangements. The document doesn't describe how the exchange works.
+- Gen 2.0 supports Alternative Compliance Hours (ACH) under the HVNL amendments that commenced on 1 August 2026. Existing approved systems can support ACH only under interim transition arrangements. ACH isn't in the rules engine yet.
+- Prospective providers are encouraged to contact the NHVR (fatigue.management@nhvr.gov.au) and read the published application materials.
+- The specification was "expected to be released in the coming weeks" as of August 2026. It may be out by now. Building to it rather than to the 2021 Standards would avoid a second approval.
+- Gen 2.0 doesn't affect telematics certification with TCA. The TCA pages (National Telematics Framework, TMA, IAP, TAP) are about vehicle telematics for access schemes, not work diaries, so none applies to this app. A later integration could share GPS and vehicle data with a TMA-certified unit.
