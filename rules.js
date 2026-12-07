@@ -44,7 +44,11 @@
   //                 `consecutive`, 2 of them must be on consecutive days (section 22(3)(a))
   //   maxLongNight  maximum long/night work in the window (BFM)
   //   betweenRests  { rest, maxWork }: maximum work between rest breaks of `rest` length
-  //   escalated     alternative compliance thresholds for escalated risk (Schedule 2, Table 2)
+  //   escalated     alternative compliance thresholds for escalated risk (Schedule 2, Table 2):
+  //                 { maxWork, restLength, nightRest30 }. With `nightRest30`, a rest breach in the
+  //                 period is escalated unless the driver had 30 continuous hours stationary rest
+  //                 covering midnight to 6am on two days in a row
+  //   riskNote      describes the risk categories instead of `workRisk`
   //   source        where the limit comes from
 
   // Stationary rest is rest out of the vehicle or in an approved sleeper berth of a stationary
@@ -69,6 +73,15 @@
     { id: `${prefix}-8h`, period: H(8), relevantRest: 1, maxWork: H(7.5), workRisk: ALWAYS_MINOR, restText: '30 minutes rest in blocks of at least 15 continuous minutes', source },
     { id: `${prefix}-11h`, period: H(11), relevantRest: 1, maxWork: H(10), workRisk: RISK_11H, restText: '60 minutes rest in blocks of at least 15 continuous minutes', source },
   ];
+
+  // Schedule 2, Table 2: more than 288 hours work in 28 days is an escalated risk breach under
+  // alternative compliance hours. BFM sets no 28-day limit of its own, but working that much
+  // always breaks a 14-day limit as well.
+  const ESCALATED_28D = (prefix) => ({
+    id: `${prefix}-28d`, period: DAYS(28), relevantRest: H(24), maxWork: H(288), escalated: { maxWork: H(288) },
+    workText: 'Max 288 hours work (escalated risk threshold)', restText: 'No limit has been set',
+    riskNote: 'Any work over 288 hours is an escalated risk breach: up to 30m over is substantial, up to 1h over is severe, more is critical.',
+  });
 
   const RULESETS = {
     'standard-solo': {
@@ -125,8 +138,11 @@
         { id: 'bfm-12h', period: H(12), relevantRest: 1, maxWork: H(11), workRisk: RISK_DAY, restText: '60 minutes rest in blocks of 15 continuous minutes' },
         { id: 'bfm-24h', period: H(24), relevantRest: H(7), maxWork: H(14), workRisk: RISK_DAY, restBlocks: { length: H(7), count: 1 }, escalated: { maxWork: H(15.5), restLength: H(7) }, restText: '7 continuous hours stationary rest' },
         { id: 'bfm-7d', period: DAYS(7), relevantRest: H(24), maxLongNight: H(36), workRisk: RISK_WEEKS, workText: 'Max 36 hours long/night work', restText: 'No limit has been set' },
-        { id: 'bfm-14d', period: DAYS(14), relevantRest: H(24), relevantNight: true, maxWork: H(144), workRisk: RISK_WEEKS, escalated: { maxWork: H(154) }, restBlocks: { length: H(24), count: 2 }, nightRests: { count: 4, consecutive: true }, restText: '24 continuous hours stationary rest taken after no more than 84 hours work, and 24 continuous hours stationary rest, and 2 night rest breaks, and 2 night rest breaks taken on consecutive days' },
+        // Counted from the end of a 24-hour rest only: it is the longest major rest break the
+        // period requires (HVNL s 247(a)).
+        { id: 'bfm-14d', period: DAYS(14), relevantRest: H(24), maxWork: H(144), workRisk: RISK_WEEKS, escalated: { maxWork: H(154), nightRest30: true }, restBlocks: { length: H(24), count: 2 }, nightRests: { count: 4, consecutive: true }, restText: '24 continuous hours stationary rest taken after no more than 84 hours work, and 24 continuous hours stationary rest, and 2 night rest breaks, and 2 night rest breaks taken on consecutive days' },
         { id: 'bfm-84h', label: 'Between 24-hour rest breaks', period: DAYS(7), betweenRests: { rest: H(24), maxWork: H(84) }, workRisk: RISK_WEEKS, workText: 'Max 84 hours work', restText: '24 continuous hours stationary rest' },
+        ESCALATED_28D('bfm'),
       ],
     },
     'bfm-two-up': {
@@ -139,7 +155,8 @@
         { id: 'bfm2-24h', period: H(24), relevantRest: 1, maxWork: H(14), workRisk: RISK_DAY, escalated: { maxWork: H(15.5) }, restText: 'No limit has been set' },
         { id: 'bfm2-82h', period: H(82), relevantRest: H(10), restBlocks: { length: H(10), count: 1 }, restText: '10 continuous hours stationary rest' },
         { id: 'bfm2-7d', period: DAYS(7), relevantRest: H(24), maxWork: H(70), workRisk: RISK_WEEKS, restBlocks: { length: H(24), count: 1 }, restInBlocks: { block: H(7), total: H(24) }, restText: '24 continuous hours stationary rest, and another 24 hours stationary rest in blocks of at least 7 continuous hours' },
-        { id: 'bfm2-14d', period: DAYS(14), relevantNight: true, maxWork: H(140), workRisk: RISK_WEEKS, escalated: { maxWork: H(154) }, nightRests: { count: 4, consecutive: false }, restText: '4 night rest breaks' },
+        { id: 'bfm2-14d', period: DAYS(14), relevantNight: true, maxWork: H(140), workRisk: RISK_WEEKS, escalated: { maxWork: H(154), nightRest30: true }, nightRests: { count: 4, consecutive: false }, restText: '4 night rest breaks' },
+        ESCALATED_28D('bfm2'),
       ],
     },
   };
@@ -201,7 +218,16 @@
   }
 
   function riskText(rule) {
+    if (rule.riskNote) return rule.riskNote;
     const bounds = rule.workRisk;
+    let text = riskBounds(rule, bounds);
+    if (rule.escalated && rule.escalated.nightRest30) {
+      text += `${text ? ' ' : ''}A rest breach in this period is an escalated risk breach (substantial or higher) unless the period includes 30 continuous hours stationary rest covering midnight to 6am on two days in a row.`;
+    }
+    return text;
+  }
+
+  function riskBounds(rule, bounds) {
     if (!bounds || (rule.maxWork == null && rule.maxLongNight == null && !rule.betweenRests)) return '';
     if (bounds === ALWAYS_MINOR) return 'Any work over the limit is a minor risk breach.';
     const parts = bounds.map((b, k) => (b === Infinity ? `more is ${RISK_NAMES[k]}` : `up to ${formatDuration(b)} over is ${RISK_NAMES[k]}`));
@@ -292,6 +318,17 @@
       .map((run) => Math.min(run.end, to) - Math.max(run.start, from))
       .filter((len) => len > 0)
       .sort((a, b) => b - a);
+  }
+
+  // Schedule 2, Table 2: 30 continuous hours stationary rest in the period that includes 12am to
+  // 6am on a day and 12am to 6am on the next day.
+  function hasRest30In(statRuns, from, to) {
+    return statRuns.some((run) => {
+      const a = Math.max(run.start, from);
+      const b = Math.min(run.end, to);
+      const midnight = Math.ceil(a / SLOTS_PER_DAY) * SLOTS_PER_DAY;
+      return midnight + SLOTS_PER_DAY + NIGHT_WORK_TO <= b;
+    });
   }
 
   function workSlotsIn(work, from, to) {
@@ -474,6 +511,7 @@
     // Stationary rest only: rest marked as not stationary ('N') doesn't count for it. Unmarked
     // time counts as rest, as everywhere else.
     const statRuns = findRestRuns(slots.map((v) => v === 'W' || v === 'N'));
+    const hasRest30 = (from, to) => hasRest30In(statRuns, from, to);
     const history = opts.history || {};
     const historyUsed = new Set();
     // Short breaks can be any rest. Major rest breaks, and the longer periods counted from them,
@@ -536,6 +574,7 @@
         for (const s of windowStarts(runsFor(rule), rule, n)) {
           const end = s + rule.period;
           const complete = end <= knownEnd;
+          const firstFinding = findings.length;
           const range = `the ${formatPeriod(rule.period)} from ${fmtTime(s)}`;
 
           if (rule.maxWork != null) {
@@ -632,6 +671,19 @@
                 ...riskOf(rule, 'rest', NIGHT_REST_LENGTH - best, best),
                 message: `${nights} night rest break${nights === 1 ? '' : 's'} in ${range}${needConsecutive && !consecutive ? ', none on consecutive days' : ''} — ${rule.restText} required.`,
               });
+            }
+          }
+
+          if (rule.escalated && rule.escalated.nightRest30 && complete) {
+            const restFindings = findings.slice(firstFinding).filter((f) => f.kind === 'rest' || f.kind === 'night');
+            if (restFindings.length && !hasRest30(s, end)) {
+              const longest = longestRestIn(statRuns, s, end);
+              const short = Math.max(1, H(30) - longest);
+              for (const f of restFindings) {
+                f.severity = grade(ESCALATED_DAY, short, 1);
+                f.escalated = true;
+                f.message += ` There was no rest of 30 continuous hours covering midnight to 6am on two days in a row, so this is an escalated risk breach.`;
+              }
             }
           }
         }

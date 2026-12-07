@@ -55,9 +55,15 @@ Regulation, current as at 1 August 2026 (Schedules 1 and 2). BFM hours come from
 "Work and rest hours" page for operators whose BFM accreditation is still in force. AFM hours and
 Alternative Compliance Hours (ACH) are set on each operator's certificate and are not checked.
 
+Under BFM, the escalated risk thresholds in Schedule 2, Table 2 are checked: more than 15½ hours
+work in 24 hours, less than 7 continuous hours rest in 24 hours (solo), more than 154 hours work in
+14 days, more than 288 hours work in 28 days, and a 14-day rest breach without 30 continuous hours
+rest covering midnight to 6am on two days in a row.
+
 Time is counted as on the NHVR "Counting time" page: periods under 24 hours from the end of any
 rest break; longer periods from the end of the major rest break that period requires (7 hours for
-24 hours, 24 hours for 7 days, a night rest break for 14 days, and so on), or from the end of any
+24 hours, 24 hours for 7 days, a night rest break for 14 days, 24 hours for BFM solo 14 days,
+and so on — the longest major rest break the period requires, HVNL s 247), or from the end of any
 rest break if it hasn't been taken. A later major rest break inside a 24-hour period does not
 reset it, so the tests include the NHVR's worked example (12 hours by 7:45pm means no work until
 6:00am).
@@ -82,4 +88,5 @@ installed copies pick up the new version.
 ```sh
 node test/rules.test.js   # worked examples, including the NHVR's
 node test/grid.test.js    # every limit at exactly the limit and 15 minutes past it
+node test/escalated.test.js  # BFM escalated risk thresholds
 ```
