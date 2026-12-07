@@ -227,12 +227,12 @@
     // 1. Work in this stretch, and how much more before a rest is needed.
     let contig = 0;
     for (let i = nowSlot; i >= 0 && slots[i] === 'W'; i--) contig++;
-    const items = E.plan(slots, d.ruleset, nowSlot + 1);
+    const items = E.plan(slots, d.ruleset, nowSlot + 1, { segments });
     const next = items[0] || null;
     const left = next ? Math.max(0, (next.stopAt - nowSlot - 1) * SLOT_MIN) : null;
     let resume = null;
     if (left === 0) {
-      const s = E.earliestStart(slots, d.ruleset, nowSlot + 1);
+      const s = E.earliestStart(slots, d.ruleset, nowSlot + 1, { segments });
       if (s >= 0) resume = fmtTime(s).split(' ').pop();
     }
     // The moment the stretch must end: the start of the first block that has to be rest.
@@ -270,7 +270,8 @@
       const f = Math.min(0.9, (now - last.t) / (3 * 3600000));
       pos = [last.place[0], last.place[1], last.place[2] + (to[2] - last.place[2]) * f, last.place[3] + (to[3] - last.place[3]) * f, to[0]];
     }
-    return { d, now, wn, day0, slotOf, nowSlot, slots, result, state, since: last ? last.t : null, stretch, day24, week, pos, ruleset };
+    const slotEpoch = (i) => epochAt(d.zone, day0 + Math.floor(i / SPD), (i % SPD) * SLOT_MIN);
+    return { d, now, wn, day0, slotOf, nowSlot, slots, result, state, since: last ? last.t : null, stretch, day24, week, pos, ruleset, plan: items, slotEpoch, recordEnd: slotEpoch(N) };
   }
 
   // The next stop after the driver's last change, carrying on the way they were going.
@@ -302,6 +303,40 @@
   }
 
   const breachesOn = (a, dayIdx) => a.result.breaches.filter((b) => Math.floor(b.slots[0] / SPD) === dayIdx);
+
+  // ---- Limits coming up ---------------------------------------------------------------------
+
+  // The periods managers watch, and how close (minutes of work left) counts as coming up. Each
+  // option's rules go in the first group their period fits: 8 and 9-hour rules with 11 hours,
+  // 52 and 82-hour rules with 7 days, and the bus 28-day rule with 14 days.
+  const LIMIT_GROUPS = [
+    { key: '5h', label: '5 hours', upTo: H(7), warn: 30 },
+    { key: '11h', label: '11 hours', upTo: H(12), warn: 60 },
+    { key: '24h', label: '24 hours', upTo: H(24), warn: 120 },
+    { key: '7d', label: '7 days', upTo: 7 * SPD, warn: 6 * 60 },
+    { key: '14d', label: '14 days', upTo: Infinity, warn: 12 * 60 },
+  ];
+
+  // For each group: the work left (minutes, working on from now) before the first breach of any
+  // of its rules, and that rule. `beyond` when no breach falls within the record (to the end of
+  // tomorrow); `none` when the driver's option has no rule in that group.
+  function limitsAhead(a) {
+    const rules = RULESETS[a.d.ruleset].rules;
+    const horizon = Math.max(0, (a.recordEnd - a.now) / 60000);
+    return LIMIT_GROUPS.map((g, k) => {
+      const lo = k ? LIMIT_GROUPS[k - 1].upTo : 0;
+      const inGroup = (r) => r.period > lo && r.period <= g.upTo;
+      if (!rules.some(inGroup)) return { g, none: true };
+      const items = a.plan.filter((it) => inGroup(it.rule));
+      if (!items.length) return { g, beyond: horizon };
+      const it = items.reduce((p, q) => (q.stopAt < p.stopAt ? q : p));
+      const at = it.overNow ? a.now : a.slotEpoch(it.stopAt);
+      return { g, rule: it.rule, over: !!it.overNow, at, left: Math.max(0, (at - a.now) / 60000) };
+    });
+  }
+  const isComingUp = (a, x) => x.left != null && x.left <= x.g.warn && (a.state === 'W' || x.g.upTo > H(24));
+
+  const SEVERITY = { minor: 1, substantial: 2, severe: 3, critical: 4 };
 
   // ---- Pieces both apps use ------------------------------------------------------------------
 
@@ -1063,6 +1098,8 @@
     let alarmEl = null;
     let beepTimer = 0;
     let settingsOpen = false;
+    let page = 'drivers'; // 'drivers' | 'breaches' | 'soon'
+    let brRange = 7; // days of breaches shown: 1 (today), 7 or 15 (the whole record)
 
     // Escalation: if the manager hasn't acknowledged a rest warning within `delay` minutes, the
     // supervisor gets a text. Simulated here; a real build sends it from the server through an
@@ -1214,6 +1251,74 @@
       return list;
     }
 
+    const firstName = (d) => d.name.split(' ')[0];
+    const callLink = (d) => (d.phone ? `<a class="primary call" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">Call ${esc(firstName(d))}</a>` : '');
+
+    // Every driver's breaches over the record, newest first.
+    function breachesPage(list) {
+      const rows = [];
+      list.forEach(({ d, a }) => a.result.breaches.forEach((b) => {
+        const slot = b.slots.length ? Math.min(...b.slots) : b.start;
+        const day = Math.floor(slot / SPD);
+        if (day > TODAY || day < TODAY + 1 - brRange) return;
+        rows.push({ d, a, b, slot, day, t: a.slotEpoch(slot) });
+      }));
+      rows.sort((p, q) => q.t - p.t);
+      const count = (sev) => rows.filter((r) => (r.b.severity || 'other') === sev).length;
+      const sevs = ['critical', 'severe', 'substantial', 'minor', 'other'].filter((v) => count(v));
+      const byDriver = list.map(({ d }) => ({ d, n: rows.filter((r) => r.d.id === d.id).length })).filter((x) => x.n).sort((p, q) => q.n - p.n);
+      const rangeName = { 1: 'today', 7: 'in the last 7 days', 15: 'in the last 14 days and today' }[brRange];
+      return `<section class="mgr-page">
+        <header class="page-head"><div><h2>Breaches</h2><p class="sub">All drivers, ${rangeName}. Times are in each driver's base time zone.</p></div>
+          <div class="seg" role="group" aria-label="Period">${[[1, 'Today'], [7, '7 days'], [15, '14 days']].map(([v, t]) => `<button type="button" data-range="${v}" aria-pressed="${brRange === v}">${t}</button>`).join('')}</div></header>
+        <div class="br-summary">
+          <p class="br-total"><b>${rows.length}</b> breach${rows.length === 1 ? '' : 'es'} ${rangeName}</p>
+          ${sevs.map((v) => `<span class="sev sev-${v}">${count(v)} ${v === 'other' ? 'other' : v}</span>`).join('')}
+          ${byDriver.length ? `<p class="br-drivers">${byDriver.map((x) => `<button type="button" class="link" data-open="${esc(x.d.id)}">${esc(x.d.name)}</button> ${x.n}`).join(' · ')}</p>` : ''}
+        </div>
+        ${rows.length ? `<ul class="br-list">${rows.map((r) => `<li>
+            <button type="button" class="br-row" data-open="${esc(r.d.id)}" data-day="${r.day}">
+              <span class="br-when"><b>${esc(r.day === TODAY ? 'Today' : dayName(r.a.day0 + r.day))}</b> ${esc(wall(r.d.zone, r.t).text)}</span>
+              <span class="br-who"><b>${esc(r.d.name)}</b><small>${esc(RULESETS[r.b.rulesetId || r.d.ruleset].name)}</small></span>
+              <span class="br-rule">${esc(r.b.ruleLabel || (r.b.change ? 'Change of work option' : ''))}</span>
+              <span class="sev sev-${r.b.severity || 'other'}">${esc(r.b.severity || (r.b.change ? 'option change' : 'other'))}</span>
+              <span class="br-msg">${esc(r.b.message)}</span>
+            </button></li>`).join('')}</ul>` : `<p class="empty">No breaches ${rangeName}.</p>`}
+      </section>`;
+    }
+
+    // Drivers coming up to a limit in the 5 and 11-hour, 24-hour, 7-day and 14-day periods.
+    function soonPage(list) {
+      const rows = list.map(({ d, a }) => ({ d, a, lim: limitsAhead(a) }));
+      const alerts = [];
+      rows.forEach((r) => r.lim.forEach((x) => { if (isComingUp(r.a, x)) alerts.push({ ...r, x }); }));
+      alerts.sort((p, q) => p.x.left - q.x.left);
+      const cell = (r, x) => {
+        if (x.none) return '<td class="na">—</td>';
+        if (x.beyond != null) return `<td class="ok" title="No limit in this period is reached before the end of tomorrow, even working on from now">${Math.floor(x.beyond / 60)}h+<small>not within the record</small></td>`;
+        const tone = x.over ? 'over' : isComingUp(r.a, x) ? (x.left <= x.g.warn / 2 ? 'red' : 'amber') : 'ok';
+        return `<td class="${tone}" title="${esc(E.ruleLabel(x.rule))}: ${esc(E.describeRule(x.rule).work)}">${x.over ? 'Over now' : esc(hm(x.left))}<small>${esc(E.ruleLabel(x.rule))}</small></td>`;
+      };
+      return `<section class="mgr-page">
+        <header class="page-head"><div><h2>Coming up to a limit</h2><p class="sub">Work each driver has left before a breach if they work on from now, in each period. Drivers on rest show what they'd have if they started now.</p></div></header>
+        ${alerts.length ? `<ul class="soon-list">${alerts.map(({ d, a, x }) => {
+          const tone = x.over || x.left <= x.g.warn / 2 ? 'red' : 'amber';
+          const d2 = E.describeRule(x.rule);
+          return `<li class="soon-card ${tone}">
+            <div class="soon-main"><p class="soon-time">${x.over ? 'Over a limit now' : `${esc(hm(x.left))} of work left`}</p>
+              <p><b>${esc(d.name)}</b> · ${esc(x.g.label)} period · ${esc(E.ruleLabel(x.rule))}: ${esc(d2.work)}</p>
+              <p class="sub">${a.state === 'W' ? `On work · reaches the limit at ${esc(wall(d.zone, x.at).text)} ${esc(d.zone)} time` : 'On rest · if they start work now'} · ${esc(d.rego)} near ${esc(a.pos[0])} ${esc(a.pos[1])}</p></div>
+            <div class="soon-btns">${callLink(d)}<button type="button" class="ghost" data-open="${esc(d.id)}">Open driver</button></div>
+          </li>`;
+        }).join('')}</ul>` : '<p class="all-clear">No drivers are close to a limit right now.</p>'}
+        <h3 class="soon-h">All drivers</h3>
+        <div class="scroll"><table class="limits"><thead><tr><th>Driver</th>${LIMIT_GROUPS.map((g) => `<th>${esc(g.label)}</th>`).join('')}</tr></thead><tbody>
+          ${rows.map((r) => `<tr><th><button type="button" class="link" data-open="${esc(r.d.id)}">${esc(r.d.name)}</button><small>${esc(stateText(r.a).split(' since')[0])} · ${esc(RULESETS[r.d.ruleset].name)}</small></th>${r.lim.map((x) => cell(r, x)).join('')}</tr>`).join('')}
+        </tbody></table></div>
+        <p class="sub">Amber when a driver on work is within 30 minutes of a 5-hour limit, 1 hour of an 11-hour limit or 2 hours of a 24-hour limit, or any driver is within 6 hours of a 7-day limit or 12 hours of a 14-day limit. Red at half that. A dash means the work option has no rule in that period.</p>
+      </section>`;
+    }
+
     function render() {
       const now = nowMs();
       const list = drivers(now).map((d) => ({ d, a: analyse(d, now) }));
@@ -1232,7 +1337,17 @@
           })()}</span>
         </button></li>`;
       }).join('');
-      root.innerHTML = `<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
+      const brWeek = list.reduce((n, { a: x }) => n + x.result.breaches.filter((b) => Math.floor((b.slots.length ? Math.min(...b.slots) : b.start) / SPD) > TODAY - 7).length, 0);
+      const soonN = list.reduce((n, { a: x }) => n + limitsAhead(x).filter((l) => isComingUp(x, l)).length, 0);
+      const tabs = `<nav class="mgr-tabs" aria-label="Manager pages">${[['drivers', 'Drivers', ''], ['breaches', 'Breaches', brWeek ? `<span class="tab-n">${brWeek}</span>` : ''], ['soon', 'Coming up', soonN ? `<span class="tab-n warn">${soonN}</span>` : '']].map(([k, t, n]) => `<button type="button" data-page="${k}"${page === k ? ' aria-current="page"' : ''}>${t}${n}</button>`).join('')}</nav>`;
+      if (page !== 'drivers') {
+        root.innerHTML = `<div class="mgr-wrap">${tabs}${page === 'breaches' ? breachesPage(list) : soonPage(list)}</div>`;
+        bindCommon(list);
+        root.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { brRange = +b.dataset.range; render(); }));
+        checkAlarms();
+        return;
+      }
+      root.innerHTML = `<div class="mgr-wrap">${tabs}<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
         <aside class="mgr-list"><h1>Drivers</h1><p class="sub">${list.length} using the app · updates live</p><ul>${items}</ul>
           <div class="esc-box">
             <div class="esc-head"><h3>If a rest warning isn't acknowledged</h3><button type="button" class="link" id="m-esc-edit">${settingsOpen ? 'Close' : 'Change'}</button></div>
@@ -1259,7 +1374,8 @@
           ${sheet(a, view)}
           ${breachesOn(a, view).length ? `<ul class="breaches">${breachesOn(a, view).map((b) => `<li>${esc(b.message)}</li>`).join('')}</ul>` : ''}
           ${changes(a, view)}
-        </section></div>`;
+        </section></div></div>`;
+      bindCommon(list);
       root.querySelectorAll('.drv-item').forEach((b) => b.addEventListener('click', () => {
         selected = b.dataset.id;
         view = TODAY;
@@ -1279,6 +1395,18 @@
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
       checkAlarms();
+    }
+
+    // Tabs, and links that open a driver (on a given day) from any page.
+    function bindCommon() {
+      root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => { page = b.dataset.page; render(); }));
+      root.querySelectorAll('.mgr-page [data-open]').forEach((b) => b.addEventListener('click', () => {
+        selected = b.dataset.open;
+        view = b.dataset.day != null ? +b.dataset.day : TODAY;
+        page = 'drivers';
+        root.dataset.detail = 'on';
+        render();
+      }));
     }
 
     render();
