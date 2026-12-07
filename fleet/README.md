@@ -10,6 +10,7 @@ A first working mock-up of two apps built on the Work Diary Checker's rules engi
   - Rest alarms while on work: 30 minutes before the stretch has to end, the whole screen flashes orange with a beep and "30 minutes until next rest". At 15, 10 and 5 minutes it flashes red. Tapping the message stops it, and confirming rest clears it.
 - `manager.html`: the manager web app. It lists each driver, and for the selected driver shows:
   - three rings: work left until the next required rest, work in the current 24-hour period, and work in the last 7 days, each against the option's limit
+  - rest warnings: when a driver on work is 30, 15, 10 or 5 minutes from a required rest, the manager's screen sounds an alarm and flashes (orange at 30, red after), naming the driver with where they are, a button to call them, and whether they've stopped the alarm on their phone. "Acknowledge" stops it, and the driver list keeps a "Rest in …" tag until they rest.
   - a map of the last 24 hours: solid while on work, dashed while on rest as the vehicle moved (two-up)
   - the day sheet
   - the changes table

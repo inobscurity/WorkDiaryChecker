@@ -131,7 +131,12 @@
     };
     for (let d = today - TODAY; d <= today; d++) {
       if (opts.daysOff && opts.daysOff.includes((d - today + 70) % 7)) continue;
-      const blocks = d === today && opts.todayPattern ? opts.todayPattern : pattern;
+      let blocks = d === today && opts.todayPattern ? opts.todayPattern : pattern;
+      // When today's work starts before midnight, keep at least 10 hours' rest before it.
+      if (d === today - 1 && opts.todayPattern) {
+        const first = Math.min(...opts.todayPattern.map((x) => x[0]));
+        blocks = blocks.filter(([, b]) => b <= 24 + first - 10);
+      }
       blocks.forEach(([a, b], k) => {
         const start = epochAt(state, d, Math.round(a * 60));
         const end = epochAt(state, d, Math.round(b * 60));
@@ -144,10 +149,13 @@
     return events.filter((e) => e.t <= now).sort((x, y) => x.t - y.t);
   }
 
-  // Today's work for the sample drivers is set around the time now, so whenever the page is
-  // opened some are driving: hours before now (negative) to now or later.
+  // Today's work for the sample drivers is set around the time the page was opened, so whenever
+  // it's opened some are driving: hours before then (negative) to then or later. From then on
+  // their records stay put and time moves on, so their limits count down.
+  let sampleAnchor = null;
   function around(state, now, blocks) {
-    const h = wall(state, now).min / 60;
+    if (sampleAnchor == null) sampleAnchor = now;
+    const h = (wall(state, sampleAnchor).min + (wall(state, sampleAnchor).day - wall(state, now).day) * 1440) / 60;
     return blocks.map(([a, b]) => [h + a, h + b]);
   }
 
@@ -165,15 +173,15 @@
   function sampleDrivers(now) {
     const lee = sampleEvents('NSW', 'hume', PATTERNS.twoUp, now, { rego: 'BH07RA', berth: true, co: 'Jordan Blake', daysOff: [3, 4], todayPattern: around('NSW', now, [[-7, -2], [3, 8]]) });
     return [
-      { id: 'sam', name: 'Sam Nguyen', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce',
-        events: sampleEvents('QLD', 'bruce', PATTERNS.day, now, { rego: 'XQ42LM', daysOff: [1, 2], todayPattern: around('QLD', now, [[-3.5, -0.75], [-0.5, 2]]) }) },
-      { id: 'priya', name: 'Priya Shah', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell',
-        events: sampleEvents('QLD', 'newell', PATTERNS.long, now, { rego: '128ZKT', daysOff: [3], endIn: 'NSW', todayPattern: around('QLD', now, [[-7.5, -1.75], [-1.5, 3]]) }) },
-      { id: 'lee', name: 'Lee Walker', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+      { id: 'sam', name: 'Sam Nguyen', phone: '0491 570 156', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce',
+        events: sampleEvents('QLD', 'bruce', PATTERNS.day, now, { rego: 'XQ42LM', daysOff: [1, 2], todayPattern: around('QLD', now, [[-3.5, -1], [-0.5, 2]]) }) },
+      { id: 'priya', name: 'Priya Shah', phone: '0491 570 157', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell',
+        events: sampleEvents('QLD', 'newell', PATTERNS.long, now, { rego: '128ZKT', daysOff: [3], endIn: 'NSW', todayPattern: around('QLD', now, [[-7.5, -1.75], [-0.75, 2.5]]) }) },
+      { id: 'lee', name: 'Lee Walker', phone: '0491 570 158', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
         coDriver: { id: 'jordan', name: 'Jordan Blake' }, events: lee },
-      { id: 'jordan', name: 'Jordan Blake', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+      { id: 'jordan', name: 'Jordan Blake', phone: '0491 570 159', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
         coDriver: { id: 'lee', name: 'Lee Walker' }, events: partnerEvents(lee, 'Lee Walker') },
-      { id: 'ana', name: 'Ana Costa', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego',
+      { id: 'ana', name: 'Ana Costa', phone: '0491 570 110', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego',
         events: sampleEvents('QLD', 'warrego', PATTERNS.early, now, { rego: '559FTB', daysOff: [2] }) },
     ];
   }
@@ -484,6 +492,36 @@
   }
   const statesHtml = (sel) => STATES.map((s) => `<option${s === sel ? ' selected' : ''}>${s}</option>`).join('');
 
+  // ---- Alarm sound (both apps) -----------------------------------------------------------------
+
+  // Browsers only play sound after a tap on the page, so the first tap anywhere turns it on.
+  let audio = null;
+  function unlockAudio() {
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+    } catch (e) { audio = null; }
+  }
+
+  function beep(urgent) {
+    if (!audio || audio.state !== 'running') return;
+    const t0 = audio.currentTime;
+    [0, 0.22, ...(urgent ? [0.44] : [])].forEach((dt, k) => {
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.type = 'square';
+      o.frequency.value = urgent ? (k % 2 ? 1320 : 990) : 880;
+      g.gain.setValueAtTime(0.0001, t0 + dt);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.16);
+      o.connect(g).connect(audio.destination);
+      o.start(t0 + dt);
+      o.stop(t0 + dt + 0.18);
+    });
+  }
+
+  window.addEventListener('pointerdown', unlockAudio, { capture: true });
+
   // ---- Driver app ---------------------------------------------------------------------------
 
   // A co-driver counts once they've confirmed on their own phone. Older records have no status.
@@ -602,7 +640,6 @@
     const fired = new Set(); // alarm steps already given, as 'stopEpoch:minutes'
     let alarmEl = null;
     let beepTimer = 0;
-    let audio = null;
 
     function setupForm(me, mode) {
       const first = mode === 'setup';
@@ -610,6 +647,7 @@
         <h2>${first ? 'Welcome' : mode === 'vehicle' ? 'Change vehicle' : 'Settings'}</h2>
         ${first ? '<p>Enter your details once. You can change the vehicle and work option at any time.</p>' : ''}
         ${mode !== 'vehicle' ? `<label>Your name<input id="f-name" required maxlength="60" value="${esc(me && me.name)}" autocomplete="name"></label>` : ''}
+        ${mode !== 'vehicle' ? `<label>Mobile number <small>so your manager can call you</small><input id="f-phone" type="tel" maxlength="16" value="${esc(me && me.phone)}" autocomplete="tel" inputmode="tel"></label>` : ''}
         <label>Vehicle registration<input id="f-rego" required maxlength="9" value="${esc(me && me.rego)}" autocapitalize="characters"></label>
         ${mode !== 'vehicle' ? `<label>Work option<select id="f-option">${optionsHtml(me ? me.ruleset : 'standard-solo')}</select></label>
         <label id="f-co-wrap"${me && RULESETS[me.ruleset].twoUp ? '' : ' hidden'}>Co-driver<select id="f-co">${coOptions(me)}</select></label>
@@ -892,30 +930,6 @@
 
     // ---- Rest alarms ----
 
-    function unlockAudio() {
-      try {
-        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
-        if (audio.state === 'suspended') audio.resume();
-      } catch (e) { audio = null; }
-    }
-
-    function beep(urgent) {
-      if (!audio || audio.state !== 'running') return;
-      const t0 = audio.currentTime;
-      [0, 0.22, ...(urgent ? [0.44] : [])].forEach((dt, k) => {
-        const o = audio.createOscillator();
-        const g = audio.createGain();
-        o.type = 'square';
-        o.frequency.value = urgent ? (k % 2 ? 1320 : 990) : 880;
-        g.gain.setValueAtTime(0.0001, t0 + dt);
-        g.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.16);
-        o.connect(g).connect(audio.destination);
-        o.start(t0 + dt);
-        o.stop(t0 + dt + 0.18);
-      });
-    }
-
     function showAlarm(minutes, colour) {
       hideAlarm();
       const host = opts.host || document.body;
@@ -924,7 +938,12 @@
       alarmEl.setAttribute('role', 'alertdialog');
       alarmEl.setAttribute('aria-live', 'assertive');
       alarmEl.innerHTML = `<button type="button" class="alarm-msg"><span class="alarm-big">${minutes} minute${minutes === 1 ? '' : 's'} until next rest</span><span class="alarm-small">Tap to stop the alarm</span></button>`;
-      alarmEl.addEventListener('click', hideAlarm);
+      alarmEl.addEventListener('click', () => {
+        hideAlarm();
+        // The manager's console shows that the driver has seen it.
+        const me = loadMe();
+        if (me && lastA && lastA.stretch.stopEpoch) saveMe({ ...me, alarmSeen: { stop: lastA.stretch.stopEpoch, minutes, t: nowMs() } });
+      });
       host.append(alarmEl);
       alarmEl.querySelector('button').focus({ preventScroll: true });
       const urgent = colour === 'red';
@@ -993,6 +1012,7 @@
         const v = (id) => { const x = root.querySelector(id); return x ? x.value.trim() : null; };
         const next = me ? { ...me } : { id: 'me', route: 'bruce', events: [] };
         if (v('#f-name') != null) next.name = v('#f-name');
+        if (v('#f-phone') != null) next.phone = v('#f-phone').replace(/[^\d +()-]/g, '');
         next.rego = v('#f-rego').toUpperCase().replace(/\s+/g, '');
         if (v('#f-option') != null && me) {
           const o = withOption(me, v('#f-option'), nowMs());
@@ -1035,9 +1055,91 @@
 
   // ---- Manager app --------------------------------------------------------------------------
 
-  function mountManager(root) {
+  function mountManager(root, opts = {}) {
     let selected = null;
     let view = TODAY;
+    let lastList = [];
+    const mgrFired = new Set(); // 'driver:stopEpoch:minutes' already sounded
+    let alarmEl = null;
+    let beepTimer = 0;
+
+    // Minutes until a driver on work has to rest, or null.
+    const minsLeft = (x) => (x.a.state === 'W' && x.a.stretch.stopEpoch ? (x.a.stretch.stopEpoch - nowMs()) / 60000 : null);
+
+    // The same warnings the driver gets, at 30 (orange), 15, 10 and 5 minutes (red), sounded and
+    // flashed on the console so the manager can check on the driver.
+    function checkAlarms() {
+      const fresh = [];
+      lastList.forEach((x) => {
+        const left = minsLeft(x);
+        if (left == null || left <= 0) return;
+        const passed = ALARMS.filter(([m]) => left <= m);
+        if (!passed.length) return;
+        const [m] = passed[passed.length - 1];
+        const key = (mm) => `${x.d.id}:${x.a.stretch.stopEpoch}:${mm}`;
+        if (mgrFired.has(key(m))) return;
+        passed.forEach(([mm]) => mgrFired.add(key(mm)));
+        fresh.push(x);
+      });
+      if (fresh.length) showAlarm();
+      else if (alarmEl) fillAlarm();
+    }
+
+    function due() {
+      return lastList.map((x) => ({ x, left: minsLeft(x) })).filter((e) => e.left != null && e.left > 0 && e.left <= 30).sort((p, q) => p.left - q.left);
+    }
+
+    function fillAlarm() {
+      const list = due();
+      if (!list.length) { hideAlarm(); return; }
+      const red = list[0].left <= 15;
+      alarmEl.className = `alarm mgr-alarm alarm-${red ? 'red' : 'orange'}${opts.host ? ' in-host' : ''}`;
+      alarmEl.querySelector('.mgr-alarm-list').innerHTML = list.map(({ x, left }) => {
+        const mins = Math.max(1, Math.ceil(left));
+        const d = x.d;
+        const seen = d.device && d.alarmSeen && d.alarmSeen.stop === x.a.stretch.stopEpoch;
+        return `<li>
+          <p class="alarm-big">${esc(d.name)}: ${mins} minute${mins === 1 ? '' : 's'} until next rest</p>
+          <p>${esc(d.rego)} · near ${esc(x.a.pos[0])} ${esc(x.a.pos[1])} · rest by ${esc(wall(d.zone, x.a.stretch.stopEpoch).text)} ${esc(d.zone)} time</p>
+          <p class="seen">${d.device ? (seen ? `${esc(d.name.split(' ')[0])} stopped the alarm on their phone at ${esc(wall(d.zone, d.alarmSeen.t).text)}.` : `${esc(d.name.split(' ')[0])} hasn't stopped the alarm on their phone yet.`) : 'The driver gets the same alarm on their phone.'}</p>
+          <div class="mgr-alarm-btns">${d.phone ? `<a class="primary" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">Call ${esc(d.name.split(' ')[0])} · ${esc(d.phone)}</a>` : '<span class="nophone">No phone number given</span>'}<button type="button" class="ghost" data-open="${esc(d.id)}">Open driver</button></div>
+        </li>`;
+      }).join('');
+      alarmEl.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => {
+        selected = b.dataset.open;
+        view = TODAY;
+        root.dataset.detail = 'on';
+        hideAlarm();
+        render();
+      }));
+    }
+
+    function showAlarm() {
+      if (!alarmEl) {
+        alarmEl = document.createElement('div');
+        alarmEl.setAttribute('role', 'alertdialog');
+        alarmEl.setAttribute('aria-label', 'Rest warning');
+        alarmEl.innerHTML = `<div class="mgr-alarm-card"><h2>Rest warning</h2><ul class="mgr-alarm-list"></ul>
+          <button type="button" class="ack">Acknowledge and stop the alarm</button></div>`;
+        alarmEl.querySelector('.ack').addEventListener('click', hideAlarm);
+        // A tap on the flashing edge also stops it.
+        alarmEl.addEventListener('click', (e) => { if (e.target === alarmEl) hideAlarm(); });
+        (opts.host || document.body).append(alarmEl);
+      }
+      fillAlarm();
+      if (!alarmEl) return;
+      clearInterval(beepTimer);
+      const urgent = alarmEl.classList.contains('alarm-red');
+      beep(urgent);
+      beepTimer = setInterval(() => beep(urgent), 1500);
+      alarmEl.querySelector('.ack').focus({ preventScroll: true });
+    }
+
+    function hideAlarm() {
+      clearInterval(beepTimer);
+      if (alarmEl) alarmEl.remove();
+      alarmEl = null;
+    }
 
     // The detail column's width, so the map is drawn at about the size it shows.
     function mapWidth() {
@@ -1055,6 +1157,7 @@
     function render() {
       const now = nowMs();
       const list = drivers(now).map((d) => ({ d, a: analyse(d, now) }));
+      lastList = list;
       if (!selected || !list.some((x) => x.d.id === selected)) selected = list[0].d.id;
       const cur = list.find((x) => x.d.id === selected);
       const a = cur.a;
@@ -1063,7 +1166,10 @@
         return `<li><button type="button" class="drv-item${d.id === selected ? ' sel' : ''}" data-id="${esc(d.id)}">
           <span class="dot s-${x.state}"></span>
           <span class="who"><b>${esc(d.name)}</b>${d.device ? ' <em>this device</em>' : ''}<small>${esc(d.rego)} · ${esc(x.pos[0])} ${esc(x.pos[1])}</small></span>
-          <span class="what"><small>${esc(stateText(x).split(' since')[0])}</small>${n ? `<span class="bad">${n} breach${n === 1 ? '' : 'es'}</span>` : ''}</span>
+          <span class="what"><small>${esc(stateText(x).split(' since')[0])}</small>${n ? `<span class="bad">${n} breach${n === 1 ? '' : 'es'}</span>` : ''}${(() => {
+            const left = minsLeft({ d, a: x });
+            return left != null && left > 0 && left <= 30 ? `<span class="due${left <= 15 ? ' red' : ''}">Rest in ${Math.ceil(left)}m</span>` : '';
+          })()}</span>
         </button></li>`;
       }).join('');
       root.innerHTML = `<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
@@ -1094,6 +1200,7 @@
       root.querySelector('#m-back').addEventListener('click', () => { root.dataset.detail = ''; render(); });
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
+      checkAlarms();
     }
 
     render();
@@ -1102,6 +1209,7 @@
     let resizing = 0;
     window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(render, 200); });
     setInterval(render, 30000);
+    setInterval(checkAlarms, 5000);
   }
 
   window.Fleet = { mountDriver, mountManager, analyse, sampleDrivers };
