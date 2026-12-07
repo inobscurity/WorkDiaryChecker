@@ -411,13 +411,14 @@
     // Up to 25 extra sheets after the main three (28 in all), all checked and printed together.
     const extra = $('#extra-sheets');
     for (let k = 0; k <= MAX_EXTRA; k++) {
-      const opt = el('option', null, k ? `${MAIN_SHEETS + k} sheets (${k} more after the main three)` : `${MAIN_SHEETS} sheets (the main three)`);
+      const opt = el('option', null, `${MAIN_SHEETS + k} sheets`);
       opt.value = String(k);
       extra.append(opt);
     }
     extra.value = String(extraSheets());
     extra.addEventListener('change', () => {
       state.extraSheets = Number(extra.value);
+      syncDayBeforeToggle();
       update(true);
     });
 
@@ -1233,9 +1234,15 @@
     button.type = 'button';
     button.id = 'day-before-toggle';
     const note = el('span', 'day-before-note');
-    bar.append(button, note);
+    const add = el('button', 'day-before-toggle', 'Add a sheet before');
+    add.type = 'button';
+    add.id = 'add-before';
+    add.addEventListener('click', addSheetBefore);
+    bar.append(add, button, note);
     $('#sheets').prepend(bar);
     syncDayBeforeToggle = () => {
+      add.disabled = extraSheets() >= MAX_EXTRA;
+      add.title = add.disabled ? `${MAIN_SHEETS + MAX_EXTRA} sheets is the most` : 'Adds a sheet for the day before the first sheet';
       button.textContent = state.showDayBefore ? 'Remove the day before' : 'Show the day before';
       note.textContent = state.showDayBefore
         ? 'It counts as the first of the "Sheets to include" in Work before these sheets.'
@@ -1254,6 +1261,26 @@
       update(true);
     });
     syncDayBeforeToggle();
+  }
+
+  // Adds a sheet for the day before the first sheet. Every entry moves along a page so it keeps
+  // its date, and the first date goes back a day. Entries on the day before become the new
+  // first sheet. The last page has to be free, so there can't already be 28 sheets.
+  function addSheetBefore() {
+    if (extraSheets() >= MAX_EXTRA) return;
+    const D = SLOTS_PER_DAY;
+    state.slots = new Array(D).fill('R').concat(state.slots.slice(0, N - D));
+    state.pair = new Array(D).fill(0).concat(state.pair.slice(0, N - D));
+    const pages = [blankPage()].concat(state.pages.slice(0, PAGES - 1));
+    state.pages.splice(0, state.pages.length, ...pages);
+    state.changes = Object.fromEntries(Object.entries(state.changes)
+      .map(([i, v]) => [Number(i) + D, v]).filter(([i]) => i < N).map(([i, v]) => [String(i), v]));
+    state.startDate = addDays(state.startDate, -1);
+    state.dateChosen = true;
+    state.showDayBefore = false;
+    state.extraSheets = extraSheets() + 1;
+    save();
+    location.reload();
   }
 
   // ---- Example ------------------------------------------------------------------------------

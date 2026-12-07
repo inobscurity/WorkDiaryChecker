@@ -183,6 +183,7 @@ input.invalid { border-color: var(--red) !important; outline: 1px solid var(--re
   background: #fff; color: var(--diary); font-weight: 600; cursor: pointer;
 }
 .day-before-toggle.confirming { background: var(--red); border-color: var(--red); border-style: solid; color: #fff; }
+.day-before-toggle:disabled { opacity: 0.5; cursor: default; }
 .day-before-note { font-size: 0.85rem; color: var(--muted); }
 .sheet.sheet-before { border-style: dashed; }
 .sheet.sheet-before .sheet-head { background: #4f6f6c; }
