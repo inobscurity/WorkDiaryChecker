@@ -10,7 +10,7 @@ A first working mock-up of two apps built on the Work Diary Checker's rules engi
   - Rest alarms while on work: 30 minutes before the stretch has to end, the whole screen flashes orange with a beep and "30 minutes until next rest". At 15, 10 and 5 minutes it flashes red. Tapping the message stops it, and confirming rest clears it.
 - `manager.html`: the manager web app. It lists each driver, and for the selected driver shows:
   - three rings: work left until the next required rest, work in the current 24-hour period, and work in the last 7 days, each against the option's limit
-  - rest warnings: when a driver on work is 30, 15, 10 or 5 minutes from a required rest, the manager's screen sounds an alarm and flashes (orange at 30, red after), naming the driver with where they are, a button to call them, and whether they've stopped the alarm on their phone. "Acknowledge" stops it, and the driver list keeps a "Rest in …" tag until they rest.
+  - rest warnings: when a driver on work is 30, 15, 10 or 5 minutes from a required rest, the manager's screen sounds an alarm and flashes (orange at 30, red after), naming the driver with where they are, a button to call them, and whether they've stopped the alarm on their phone. "Acknowledge" stops it, and the driver list keeps a "Rest in …" tag until they rest. If the manager hasn't acknowledged it within a set time (1, 3, 5 or 10 minutes), the supervisor named under the driver list gets a text with the driver, the time left, where they are and the driver's phone number. No text goes if the driver goes on rest first.
   - a map of the last 24 hours: solid while on work, dashed while on rest as the vehicle moved (two-up)
   - the day sheet
   - the changes table
@@ -23,6 +23,7 @@ All times are counted on the clock of the driver's base state, even when the dri
 
 - Everything runs in one browser. The driver set up in `driver.html` shows in `manager.html` when both are open in the same browser. The other drivers are sample data generated around the time now.
 - With one phone, the co-driver's side is simulated: the mock-up controls show the request as it appears on the co-driver's phone, and "Get a co-driver request" shows one arriving from another driver. Confirming a request switches to the matching two-up option and the inviting driver's vehicle.
+- Texts to the supervisor aren't really sent: the manager app shows each message it would send, under "Texts sent".
 - Speed is set with the mock-up controls under the driver screen, and "Skip to next rest alarm" moves the mock-up's clock forward. "Back to the real time" removes changes made in the skipped time.
 - Locations are simulated stops along a few highways, and the map is drawn rather than using map tiles.
 
@@ -32,5 +33,6 @@ All times are counted on the clock of the driver's base state, even when the dri
 - Alarms that sound when the app is in the background or the phone is locked (native notifications), and GPS speed for the REST lock.
 - Phone GPS, including in the background, with reverse geocoding to place names. It also needs offline recording that syncs later.
 - A map tile provider for the manager map.
+- An SMS service, with the escalation run on the server so texts go even when no console is open.
 - Drivers' consent and a privacy policy for location tracking.
 - NHVR approval as an electronic work diary (EWD) if it is to replace the written work diary. Without approval it can only be a fatigue monitoring aid alongside the written diary.

@@ -1062,6 +1062,51 @@
     const mgrFired = new Set(); // 'driver:stopEpoch:minutes' already sounded
     let alarmEl = null;
     let beepTimer = 0;
+    let settingsOpen = false;
+
+    // Escalation: if the manager hasn't acknowledged a rest warning within `delay` minutes, the
+    // supervisor gets a text. Simulated here; a real build sends it from the server through an
+    // SMS service, so it goes even when nobody has the console open.
+    const MGR = 'fleet-mockup-manager';
+    const DEFAULTS = { supName: 'Dana Reid', supPhone: '0491 570 313', delay: 3 };
+    function loadSettings() {
+      try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(MGR) || '{}') }; } catch (e) { return { ...DEFAULTS }; }
+    }
+    let settings = loadSettings();
+    function saveSettings(next) {
+      settings = { ...settings, ...next };
+      try { localStorage.setItem(MGR, JSON.stringify(settings)); } catch (e) { /* kept for this visit */ }
+    }
+    const waiting = new Map(); // warning key -> { since, id }: sounded, not yet acknowledged
+    const texts = []; // { t, to, phone, body, key }, newest last
+
+    function smsBody(x, left) {
+      const d = x.d;
+      const mins = Math.max(1, Math.ceil(left));
+      const seen = d.device && d.alarmSeen && d.alarmSeen.stop === x.a.stretch.stopEpoch;
+      return `Rest warning not acknowledged: ${d.name} (${d.rego}) has ${mins} min until a required rest, due ${wall(d.zone, x.a.stretch.stopEpoch).text} ${d.zone} time, near ${x.a.pos[0]} ${x.a.pos[1]}.`
+        + (d.device ? ` The driver ${seen ? 'has' : "hasn't"} stopped the alarm on their phone.` : '')
+        + (d.phone ? ` Driver's phone ${d.phone}.` : '');
+    }
+
+    function escalate() {
+      const now = nowMs();
+      let sent = false;
+      waiting.forEach((w, key) => {
+        const x = lastList.find((e) => e.d.id === w.id);
+        const left = x ? minsLeft(x) : null;
+        // The driver has gone on rest (or the stretch ended): nothing to chase.
+        if (left == null || left <= 0 || !key.startsWith(`${w.id}:${x.a.stretch.stopEpoch}:`)) { waiting.delete(key); return; }
+        if (w.texted || now - w.since < settings.delay * 60000) return;
+        w.texted = now;
+        texts.push({ t: now, to: settings.supName, phone: settings.supPhone, body: smsBody(x, left), key, zone: x.d.zone });
+        sent = true;
+      });
+      if (sent) {
+        if (alarmEl) fillAlarm();
+        render();
+      }
+    }
 
     // Minutes until a driver on work has to rest, or null.
     const minsLeft = (x) => (x.a.state === 'W' && x.a.stretch.stopEpoch ? (x.a.stretch.stopEpoch - nowMs()) / 60000 : null);
@@ -1079,10 +1124,12 @@
         const key = (mm) => `${x.d.id}:${x.a.stretch.stopEpoch}:${mm}`;
         if (mgrFired.has(key(m))) return;
         passed.forEach(([mm]) => mgrFired.add(key(mm)));
+        if (![...waiting.values()].some((w) => w.id === x.d.id)) waiting.set(key(m), { since: nowMs(), id: x.d.id });
         fresh.push(x);
       });
       if (fresh.length) showAlarm();
       else if (alarmEl) fillAlarm();
+      escalate();
     }
 
     function due() {
@@ -1101,6 +1148,13 @@
         return `<li>
           <p class="alarm-big">${esc(d.name)}: ${mins} minute${mins === 1 ? '' : 's'} until next rest</p>
           <p>${esc(d.rego)} · near ${esc(x.a.pos[0])} ${esc(x.a.pos[1])} · rest by ${esc(wall(d.zone, x.a.stretch.stopEpoch).text)} ${esc(d.zone)} time</p>
+          ${(() => {
+            const w = [...waiting.values()].find((e) => e.id === d.id);
+            if (!w) return '';
+            if (w.texted) return `<p class="esc sent">Not acknowledged: texted ${esc(settings.supName)} at ${esc(wall(d.zone, w.texted).text)}.</p>`;
+            const s = Math.max(0, Math.ceil((w.since + settings.delay * 60000 - nowMs()) / 1000));
+            return `<p class="esc">If this isn't acknowledged, ${esc(settings.supName)} gets a text in ${s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`}.</p>`;
+          })()}
           <p class="seen">${d.device ? (seen ? `${esc(d.name.split(' ')[0])} stopped the alarm on their phone at ${esc(wall(d.zone, d.alarmSeen.t).text)}.` : `${esc(d.name.split(' ')[0])} hasn't stopped the alarm on their phone yet.`) : 'The driver gets the same alarm on their phone.'}</p>
           <div class="mgr-alarm-btns">${d.phone ? `<a class="primary" href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">Call ${esc(d.name.split(' ')[0])} · ${esc(d.phone)}</a>` : '<span class="nophone">No phone number given</span>'}<button type="button" class="ghost" data-open="${esc(d.id)}">Open driver</button></div>
         </li>`;
@@ -1109,9 +1163,15 @@
         selected = b.dataset.open;
         view = TODAY;
         root.dataset.detail = 'on';
-        hideAlarm();
+        acknowledge();
         render();
       }));
+    }
+
+    // The manager has seen the warning: stop the alarm, and no text goes to the supervisor.
+    function acknowledge() {
+      waiting.clear();
+      hideAlarm();
     }
 
     function showAlarm() {
@@ -1121,9 +1181,9 @@
         alarmEl.setAttribute('aria-label', 'Rest warning');
         alarmEl.innerHTML = `<div class="mgr-alarm-card"><h2>Rest warning</h2><ul class="mgr-alarm-list"></ul>
           <button type="button" class="ack">Acknowledge and stop the alarm</button></div>`;
-        alarmEl.querySelector('.ack').addEventListener('click', hideAlarm);
+        alarmEl.querySelector('.ack').addEventListener('click', acknowledge);
         // A tap on the flashing edge also stops it.
-        alarmEl.addEventListener('click', (e) => { if (e.target === alarmEl) hideAlarm(); });
+        alarmEl.addEventListener('click', (e) => { if (e.target === alarmEl) acknowledge(); });
         (opts.host || document.body).append(alarmEl);
       }
       fillAlarm();
@@ -1173,7 +1233,17 @@
         </button></li>`;
       }).join('');
       root.innerHTML = `<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
-        <aside class="mgr-list"><h1>Drivers</h1><p class="sub">${list.length} using the app · updates live</p><ul>${items}</ul></aside>
+        <aside class="mgr-list"><h1>Drivers</h1><p class="sub">${list.length} using the app · updates live</p><ul>${items}</ul>
+          <div class="esc-box">
+            <div class="esc-head"><h3>If a rest warning isn't acknowledged</h3><button type="button" class="link" id="m-esc-edit">${settingsOpen ? 'Close' : 'Change'}</button></div>
+            ${settingsOpen ? `<form class="esc-form" id="m-esc-form">
+              <label>Supervisor<input id="m-sup-name" required maxlength="60" value="${esc(settings.supName)}"></label>
+              <label>Supervisor's mobile<input id="m-sup-phone" required type="tel" maxlength="16" value="${esc(settings.supPhone)}"></label>
+              <label>Text them after<select id="m-delay">${[1, 3, 5, 10].map((v) => `<option value="${v}"${v === settings.delay ? ' selected' : ''}>${v} minute${v === 1 ? '' : 's'}</option>`).join('')}</select></label>
+              <button type="submit" class="primary">Save</button></form>`
+            : `<p>Text <b>${esc(settings.supName)}</b> (${esc(settings.supPhone)}) after ${settings.delay} minute${settings.delay === 1 ? '' : 's'}.</p>`}
+            ${texts.length ? `<h4>Texts sent</h4><ul class="sms-log">${texts.slice().reverse().map((m) => `<li><small>${esc(wall(m.zone, m.t).text)} to ${esc(m.to)} · ${esc(m.phone)}</small><p>${esc(m.body)}</p></li>`).join('')}</ul>` : ''}
+          </div></aside>
         <section class="mgr-detail">
           <button type="button" class="link back" id="m-back">‹ All drivers</button>
           <header class="mgr-head"><div><h2>${esc(a.d.name)}</h2>
@@ -1197,6 +1267,14 @@
         render();
       }));
       root.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { selected = b.dataset.go; view = TODAY; render(); }));
+      root.querySelector('#m-esc-edit').addEventListener('click', () => { settingsOpen = !settingsOpen; render(); });
+      const escForm = root.querySelector('#m-esc-form');
+      if (escForm) escForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        saveSettings({ supName: root.querySelector('#m-sup-name').value.trim(), supPhone: root.querySelector('#m-sup-phone').value.replace(/[^\d +()-]/g, '').trim(), delay: +root.querySelector('#m-delay').value });
+        settingsOpen = false;
+        render();
+      });
       root.querySelector('#m-back').addEventListener('click', () => { root.dataset.detail = ''; render(); });
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
@@ -1208,8 +1286,10 @@
     window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
     let resizing = 0;
     window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(render, 200); });
-    setInterval(render, 30000);
+    setInterval(() => { if (!settingsOpen) render(); }, 30000);
     setInterval(checkAlarms, 5000);
+    // Keep the countdown to the supervisor's text current while the alarm shows.
+    setInterval(() => { if (alarmEl) fillAlarm(); }, 1000);
   }
 
   window.Fleet = { mountDriver, mountManager, analyse, sampleDrivers };
