@@ -10,13 +10,20 @@
 // in force, with risk categories from Schedule 2. All limits are in RULESETS.
 
 (function (root, factory) {
-  const api = factory();
+  // The written work diary counts time in 15-minute periods; an electronic work diary counts it
+  // in 1-minute periods (EWD Standards s 6(1)(c)). `withSlotMinutes(1)` builds an engine for that.
+  const make = (slotMinutes) => {
+    const api = factory(slotMinutes);
+    api.withSlotMinutes = make;
+    return api;
+  };
+  const api = make(15);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EWD = api;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (slotMinutes) {
   'use strict';
 
-  const SLOT_MINUTES = 15;
+  const SLOT_MINUTES = slotMinutes || 15;
   const SLOTS_PER_DAY = (24 * 60) / SLOT_MINUTES;
   const H = (hours) => Math.round((hours * 60) / SLOT_MINUTES);
   const DAYS = (n) => n * SLOTS_PER_DAY;
@@ -829,11 +836,20 @@
 
   // The earliest slot from `from` at which the driver can start work again without a breach,
   // resting until then, or -1 if there is none within the record.
+  // With `opts.step`, slots are tried `step` apart and the first one found is then narrowed down
+  // to the slot, which keeps a 1-minute record quick.
   function earliestStart(slots, rulesetId, from, opts = {}) {
     const n = slots.length;
-    for (let t = Math.max(from, 0); t < n; t++) {
+    const step = Math.max(1, opts.step || 1);
+    const ok = (t) => {
       const trial = slots.map((v, i) => (i < from ? v : i === t ? 'W' : 'R'));
-      if (!check(trial, rulesetId, opts).breaches.some((b) => b.slots.includes(t))) return t;
+      return !check(trial, rulesetId, opts).breaches.some((b) => b.slots.includes(t));
+    };
+    const start = Math.max(from, 0);
+    for (let t = start; t < n; t += step) {
+      if (!ok(t)) continue;
+      for (let u = Math.max(start, t - step + 1); u < t; u++) if (ok(u)) return u;
+      return t;
     }
     return -1;
   }

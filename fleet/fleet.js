@@ -3,15 +3,18 @@
 // browser, and the other drivers in the manager app are sample data generated around the time
 // now. A real build needs a server that both apps talk to, real GPS and sign-in.
 //
-// Time is held in 15-minute blocks counted in the time zone of the driver's base, whatever the
-// zone the driver is in (Heavy Vehicle National Law s 248).
+// Time is counted in 1-minute periods, as an electronic work diary counts it (EWD Standards
+// s 6(1)(c); a written diary uses 15-minute blocks), on the clock of the driver's base, whatever
+// the zone the driver is in (Heavy Vehicle National Law s 248). The record holds 28 days
+// (EWD Standards s 17(2)).
 
 (function () {
   'use strict';
-  const E = window.EWD;
+  const E = window.EWD.withSlotMinutes ? window.EWD.withSlotMinutes(1) : window.EWD;
   const { RULESETS, SLOTS_PER_DAY: SPD, H } = E;
-  const SLOT_MIN = 15;
-  const TODAY = 14; // days 0-13 are the 14 days before today; day 15 is tomorrow, for planning
+  const SLOT_MIN = E.SLOT_MINUTES;
+  const SPH = 60 / SLOT_MIN; // slots an hour
+  const TODAY = 28; // days 0-27 are the 28 days before today; day 29 is tomorrow, for planning
   const N = (TODAY + 2) * SPD;
   const STORE = 'fleet-mockup-v1';
 
@@ -72,6 +75,45 @@
   }
   window.addEventListener('storage', (e) => { if (e.key === CLOCK) clockOffset = +e.newValue || 0; });
   const dayName = (day) => new Date(day * 86400000).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const dayDate = (day) => new Date(day * 86400000).toISOString().slice(0, 10);
+  // A timestamp as the EWD Standards want it: YYYY-MM-DDThh:mm:ss+HH:MM on the driver's base
+  // clock (s 43(1), (3)).
+  function iso(state, t) {
+    const w = wall(state, t);
+    const off = w.day * 1440 + w.min - Math.floor(t / 60000);
+    const ss = String(Math.floor(t / 1000) % 60).padStart(2, '0');
+    const oh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
+    const om = String(Math.abs(off) % 60).padStart(2, '0');
+    return `${dayDate(w.day)}T${w.text}:${ss}${off < 0 ? '-' : '+'}${oh}:${om}`;
+  }
+  // Date and time on the base clock, for tables: "Mon 7 Dec 14:05".
+  const when = (state, t) => `${dayName(wall(state, t).day)} ${wall(state, t).text}`;
+
+  // The Unique Driver Identifier: licence state, the last five letters or digits of the licence
+  // number and the date of birth (EWD Standards s 38(6)).
+  function udi(d) {
+    if (!d || !d.licence || !d.licence.no || !d.dob) return '';
+    const no = d.licence.no.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(-5);
+    return `${d.licence.state}-${no}-${d.dob.replace(/-/g, '')}`;
+  }
+  // The work and rest option's name in the Standards' terms (s 30(2)(e)).
+  const optionKind = (id) => (/^bfm/.test(id) ? 'BFM' : /^afm/.test(id) ? 'AFM' : /^exempt/.test(id) ? 'Exemption' : 'Standard');
+  const optionText = (d, id) => {
+    const k = optionKind(id || d.ruleset);
+    return k === 'Standard' ? 'Standard' : `${k}${d.accreditation ? ` (accreditation ${d.accreditation})` : ''}`;
+  };
+  // The PIN is kept as a hash. (Mock-up only: a real build signs in against the provider's server.)
+  const pinHash = (pin) => window.EWDKit.md5(new TextEncoder().encode(`fleet-mockup:${pin}`));
+  const newId = () => `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  // Road distance between two places, roughly: the straight line plus a quarter.
+  function roadKm(p, q) {
+    if (!p || !q || p[2] == null || q[2] == null) return 0;
+    const r = Math.PI / 180;
+    const a = Math.sin(((q[2] - p[2]) * r) / 2) ** 2 + Math.cos(p[2] * r) * Math.cos(q[2] * r) * Math.sin(((q[3] - p[3]) * r) / 2) ** 2;
+    return 6371 * 2 * Math.asin(Math.sqrt(a)) * 1.25;
+  }
+  // The location of an entry as the driver confirmed it: their wording if they changed it.
+  const entryLoc = (e) => (e.loc != null && e.loc !== '' ? e.loc : e.place ? `${e.place[0]} ${e.place[1]}`.trim() : '');
 
   // ---- Storage --------------------------------------------------------------------------------
 
@@ -81,16 +123,24 @@
       if (!v || typeof v.name !== 'string') return null;
       // Rest in berth is now just rest.
       if (Array.isArray(v.events)) v.events = v.events.map((e) => (e.type === 'B' ? { ...e, type: 'R', moving: true } : e));
+      // Entries from before entries had an id, a made-at time and an origin.
+      if (Array.isArray(v.events)) v.events = v.events.map((e) => (e.id ? e : { ...e, id: newId(), created: e.created || e.t, origin: e.origin || 'EWD' }));
       return v;
     } catch (e) {
       return null;
     }
   }
-  function saveMe(me) {
+  // A failure to keep the diary on the phone is a memory failure (EWD Standards s 9(1)(a)(iii)).
+  let storageFailed = false;
+  // `touch: false` for changes that aren't diary data (display, sync, notes read), so they
+  // don't count as new data to send.
+  function saveMe(me, { touch = true } = {}) {
     try {
+      if (me && touch) me.updated = nowMs();
       if (me) localStorage.setItem(STORE, JSON.stringify(me));
       else localStorage.removeItem(STORE);
-    } catch (e) { /* this browser keeps nothing; the page still works until reload */ }
+      storageFailed = false;
+    } catch (e) { storageFailed = true; }
     window.dispatchEvent(new Event('fleet-change'));
   }
 
@@ -105,7 +155,7 @@
     night: [[18, 23], [23.5, 26.5]],
   };
 
-  // Events for the 14 days before today and today up to now. Each work stretch drives to the next
+  // Events for the 28 days before today and today up to now. Each work stretch drives to the next
   // stop on the route; rest is taken where it ends. With `berth` (two-up), the rest between a
   // day's shifts is taken while the co-driver drives on, so it's marked `moving`.
   function sampleEvents(state, routeKey, pattern, now, opts = {}) {
@@ -124,11 +174,15 @@
     const events = [];
     let stop = opts.start || 0;
     let dir = opts.dir || 1;
+    let odo = opts.odo || 412000;
     const place = () => route[stop];
     const move = () => {
       if (stop + dir < 0 || stop + dir >= route.length) dir = -dir;
+      const from = route[stop];
       stop += dir;
+      odo += roadKm(from, route[stop]);
     };
+    const entry = (t, type, extra) => ({ id: `s${routeKey}${t}`, t, type, place: place(), odo: Math.round(odo), rego: opts.rego, co: opts.co, created: t + 20000, origin: 'EWD', ...extra });
     for (let d = today - TODAY; d <= today; d++) {
       if (opts.daysOff && opts.daysOff.includes((d - today + 70) % 7)) continue;
       let blocks = d === today && opts.todayPattern ? opts.todayPattern : pattern;
@@ -140,10 +194,10 @@
       blocks.forEach(([a, b], k) => {
         const start = epochAt(state, d, Math.round(a * 60));
         const end = epochAt(state, d, Math.round(b * 60));
-        events.push({ t: start, type: 'W', place: place(), rego: opts.rego, co: opts.co });
+        events.push(entry(start, 'W'));
         move();
         const moving = !!(opts.berth && k < blocks.length - 1);
-        events.push({ t: end, type: 'R', place: place(), rego: opts.rego, co: opts.co, ...(moving ? { moving } : {}) });
+        events.push(entry(end, 'R', moving ? { moving } : {}));
       });
     }
     return events.filter((e) => e.t <= now).sort((x, y) => x.t - y.t);
@@ -164,31 +218,67 @@
   // the apps never change one driver's record because of the other's.)
   function partnerEvents(events, co) {
     return events.map((e) => {
-      if (e.type === 'W') return { ...e, type: 'R', moving: true, co };
-      if (e.moving) return { ...e, type: 'W', moving: undefined, co };
-      return { ...e, co };
+      const p = { ...e, id: `p${e.id}`, co };
+      if (e.type === 'W') return { ...p, type: 'R', moving: true };
+      if (e.moving) return { ...p, type: 'W', moving: undefined };
+      return p;
     });
   }
+
+  // The sample drivers' licences and record-keeping details (made up).
+  const PEOPLE = {
+    sam: { licence: { no: '082715493', state: 'QLD' }, dob: '1984-03-11', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
+    priya: { licence: { no: '104558820', state: 'QLD' }, dob: '1990-07-26', base: 'Toowoomba QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
+    lee: { licence: { no: '17734012', state: 'NSW' }, dob: '1979-11-02', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
+    jordan: { licence: { no: '20915576', state: 'VIC' }, dob: '1988-01-19', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
+    ana: { licence: { no: '093316274', state: 'QLD' }, dob: '1975-05-30', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009', accreditation: 'BFM 70412' },
+  };
 
   function sampleDrivers(now) {
     const lee = sampleEvents('NSW', 'hume', PATTERNS.twoUp, now, { rego: 'BH07RA', berth: true, co: 'Jordan Blake', daysOff: [3, 4], todayPattern: around('NSW', now, [[-7, -2], [3, 8]]) });
     return [
-      { id: 'sam', name: 'Sam Nguyen', phone: '0491 570 156', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce',
+      { id: 'sam', name: 'Sam Nguyen', phone: '0491 570 156', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce', ...PEOPLE.sam,
         events: sampleEvents('QLD', 'bruce', PATTERNS.day, now, { rego: 'XQ42LM', daysOff: [1, 2], todayPattern: around('QLD', now, [[-3.5, -1], [-0.5, 2]]) }) },
-      { id: 'priya', name: 'Priya Shah', phone: '0491 570 157', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell',
+      { id: 'priya', name: 'Priya Shah', phone: '0491 570 157', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell', ...PEOPLE.priya,
         events: sampleEvents('QLD', 'newell', PATTERNS.long, now, { rego: '128ZKT', daysOff: [3], endIn: 'NSW', todayPattern: around('QLD', now, [[-7.5, -1.75], [-0.75, 2.5]]) }) },
-      { id: 'lee', name: 'Lee Walker', phone: '0491 570 158', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+      { id: 'lee', name: 'Lee Walker', phone: '0491 570 158', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume', ...PEOPLE.lee,
         coDriver: { id: 'jordan', name: 'Jordan Blake' }, events: lee },
-      { id: 'jordan', name: 'Jordan Blake', phone: '0491 570 159', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+      { id: 'jordan', name: 'Jordan Blake', phone: '0491 570 159', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume', ...PEOPLE.jordan,
         coDriver: { id: 'lee', name: 'Lee Walker' }, events: partnerEvents(lee, 'Lee Walker') },
-      { id: 'ana', name: 'Ana Costa', phone: '0491 570 110', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego',
+      { id: 'ana', name: 'Ana Costa', phone: '0491 570 110', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego', ...PEOPLE.ana,
         events: sampleEvents('QLD', 'warrego', PATTERNS.early, now, { rego: '559FTB', daysOff: [2] }) },
-    ];
+    ].map((d, i) => ({
+      ...d,
+      // Their phones sent their record a few minutes ago, and they confirmed each day up to today.
+      sync: { lastSent: now - (2 + i * 3) * 60000 },
+      confirmedTo: epochAt(d.zone, wall(d.zone, now).day, 0),
+    }));
   }
 
   // ---- Working out the record ---------------------------------------------------------------
 
+  // Working out a record takes a moment at 1-minute counting, so each driver's result is kept for
+  // the minute, until their record changes.
+  const analysed = new Map();
   function analyse(d, now) {
+    const key = JSON.stringify([d.id, d.zone, d.ruleset, d.route, d.events, d.optionLog]) + Math.floor(now / 60000);
+    const hit = analysed.get(key);
+    if (hit) return { ...hit, d };
+    const a = analyseNow(d, now);
+    if (analysed.size > 40) analysed.clear();
+    analysed.set(key, a);
+    return a;
+  }
+
+  // Breaches of 8 minutes' work or less aren't breaches for a driver using an electronic work
+  // diary (EWD Compliance Policy para 23).
+  const WORK_TOLERANCE = 8;
+  // Potential non-compliance of 15 minutes or less isn't shown in the Compliance View or the
+  // investigation aid (EWD Compliance Policy para 24), though the driver is still warned of it.
+  const SHOWN_OVER = 15;
+  const shownToOfficer = (b) => !(b.amount > 0 && b.amount <= SHOWN_OVER);
+
+  function analyseNow(d, now) {
     const wn = wall(d.zone, now);
     const day0 = wn.day - TODAY;
     const slotOf = (t) => {
@@ -220,6 +310,7 @@
       rulesetId: h.ruleset,
     })).filter((g) => g.to > g.from);
     const result = E.check(slots, d.ruleset, { fmtTime, segments });
+    result.breaches = result.breaches.filter((b) => !['work', 'between', 'longnight'].includes(b.kind) || !(b.amount <= WORK_TOLERANCE));
     const last = ev[ev.length - 1];
     const state = last ? last.type : 'R';
     const work = slots.slice(0, nowSlot + 1).map((v) => v === 'W');
@@ -232,7 +323,7 @@
     const left = next ? Math.max(0, (next.stopAt - nowSlot - 1) * SLOT_MIN) : null;
     let resume = null;
     if (left === 0) {
-      const s = E.earliestStart(slots, d.ruleset, nowSlot + 1, { segments });
+      const s = E.earliestStart(slots, d.ruleset, nowSlot + 1, { segments, step: 15 });
       if (s >= 0) resume = fmtTime(s).split(' ').pop();
     }
     // The moment the stretch must end: the start of the first block that has to be rest.
@@ -264,11 +355,14 @@
 
     // Where the driver is: the last change, moving along towards the next stop while on work.
     const route = ROUTES[d.route] || ROUTES.bruce;
-    let pos = last ? last.place : route[0];
-    if (last && (last.type === 'W' || last.moving)) {
-      const to = nextStop(ev, d.route);
+    // (Entries with no GPS fix, or entered from a written diary, have no map position.)
+    const placedEv = ev.filter((e) => e.place && e.place[2] != null);
+    const lastP = placedEv[placedEv.length - 1];
+    let pos = lastP ? lastP.place : route[0];
+    if (lastP && last && (last.type === 'W' || last.moving)) {
+      const to = nextStop(placedEv, d.route);
       const f = Math.min(0.9, (now - last.t) / (3 * 3600000));
-      pos = [last.place[0], last.place[1], last.place[2] + (to[2] - last.place[2]) * f, last.place[3] + (to[3] - last.place[3]) * f, to[0]];
+      pos = [lastP.place[0], lastP.place[1], lastP.place[2] + (to[2] - lastP.place[2]) * f, lastP.place[3] + (to[3] - lastP.place[3]) * f, to[0]];
     }
     const slotEpoch = (i) => epochAt(d.zone, day0 + Math.floor(i / SPD), (i % SPD) * SLOT_MIN);
     return { d, now, wn, day0, slotOf, nowSlot, slots, result, state, since: last ? last.t : null, stretch, day24, week, pos, ruleset, plan: items, slotEpoch, recordEnd: slotEpoch(N) };
@@ -366,26 +460,45 @@
     return `<div class="rings">${one}${two}${three}</div>${why}`;
   }
 
+  // Runs of slots in [from, to) that are work and part of a breach, as [start, end) pairs.
+  function breachRuns(a, from, to, keep) {
+    const bad = new Set();
+    for (const b of a.result.breaches) if (!keep || keep(b)) for (const i of b.slots) bad.add(i);
+    const runs = [];
+    let s0 = -1;
+    for (let i = from; i <= to; i++) {
+      const on = i < to && bad.has(i) && a.slots[i] === 'W';
+      if (on && s0 < 0) s0 = i;
+      if (!on && s0 >= 0) { runs.push([s0, i]); s0 = -1; }
+    }
+    return runs;
+  }
+
+  // The WORK/REST line from slot `from` to `to` (exclusive), as an SVG path, `k` pixels a slot.
+  function penPath(a, from, to, k, yW, yR) {
+    let d = '';
+    let prev = null;
+    for (let i = from; i < to; i++) {
+      const y = a.slots[i] === 'W' ? yW : yR;
+      const x = ((i - from) * k).toFixed(1);
+      d += prev == null ? `M${x} ${y}` : y !== prev ? ` L${x} ${prev} L${x} ${y}` : '';
+      prev = y;
+    }
+    if (prev != null) d += ` L${((to - from) * k).toFixed(1)} ${prev}`;
+    return d;
+  }
+
   // A simplified daily sheet: WORK and REST lines for one day on the base-zone clock.
   function sheet(a, dayIdx) {
     const base = dayIdx * SPD;
-    const bad = new Set();
-    for (const b of a.result.breaches) for (const i of b.slots) bad.add(i);
-    let d = '';
-    let prev = null;
-    const last = dayIdx === TODAY ? a.nowSlot : SPD + base - 1;
-    for (let q = 0; q < SPD && base + q <= last; q++) {
-      const y = a.slots[base + q] === 'W' ? 18 : 54;
-      d += prev == null ? `M${q * 10} ${y}` : y !== prev ? ` L${q * 10} ${prev} L${q * 10} ${y}` : '';
-      prev = y;
-    }
-    if (prev != null) d += ` L${(Math.min(last - base, SPD - 1) + 1) * 10} ${prev}`;
-    let red = '';
-    for (let q = 0; q < SPD; q++) if (bad.has(base + q) && a.slots[base + q] === 'W') red += `<line x1="${q * 10}" y1="18" x2="${q * 10 + 10}" y2="18" class="pen-red"/>`;
+    const k = 960 / SPD;
+    const end = dayIdx === TODAY ? a.nowSlot + 1 : base + SPD;
+    const d = penPath(a, base, end, k, 18, 54);
+    const red = breachRuns(a, base, end).map(([p, q]) => `<line x1="${((p - base) * k).toFixed(1)}" y1="18" x2="${((q - base) * k).toFixed(1)}" y2="18" class="pen-red"/>`).join('');
     let grid = '';
     for (let h = 0; h <= 24; h++) grid += `<line x1="${h * 40}" y1="0" x2="${h * 40}" y2="72" class="${h % 6 ? 'g-h' : 'g-6'}"/>`;
-    const nowX = dayIdx === TODAY ? (a.nowSlot - base) * 10 + ((a.wn.min % SLOT_MIN) / SLOT_MIN) * 10 : null;
-    const future = nowX != null ? `<rect x="${nowX}" y="0" width="${960 - nowX}" height="72" class="future"/>` : '';
+    const nowX = dayIdx === TODAY ? (a.nowSlot + 1 - base) * k : null;
+    const future = nowX != null ? `<rect x="${nowX.toFixed(1)}" y="0" width="${(960 - nowX).toFixed(1)}" height="72" class="future"/>` : '';
     let work = 0;
     for (let q = 0; q < SPD; q++) if (a.slots[base + q] === 'W') work++;
     const hours = Array.from({ length: 24 }, (_, h) => `<span class="${h % 3 ? 'h1' : h % 6 ? 'h3' : 'h3 h6'}">${h === 0 ? 'Mid' : h === 12 ? 'Noon' : h > 12 ? h - 12 : h}</span>`).join('');
@@ -395,44 +508,30 @@
       <svg viewBox="0 0 960 72" preserveAspectRatio="none" class="sheet-svg" aria-label="Work and rest for ${esc(dayName(a.day0 + dayIdx))}">
         <line x1="0" y1="36" x2="960" y2="36" class="g-mid"/>${grid}${future}
         <path d="${d}" class="pen"/>${red}
-        ${nowX != null ? `<line x1="${nowX}" y1="0" x2="${nowX}" y2="72" class="now"/>` : ''}
+        ${nowX != null ? `<line x1="${nowX.toFixed(1)}" y1="0" x2="${nowX.toFixed(1)}" y2="72" class="now"/>` : ''}
       </svg>
-      <div class="sheet-tot"><b>${hm(work * SLOT_MIN)}</b><b>${hm((dayIdx === TODAY ? a.nowSlot - base + 1 - work : SPD - work) * SLOT_MIN)}</b></div></div>
+      <div class="sheet-tot"><b>${hm(work * SLOT_MIN)}</b><b>${hm((end - base - work) * SLOT_MIN)}</b></div></div>
     </div>`;
   }
 
   // The driver's sheet: one continuous strip from the first day held to now, drawn at `px` pixels
-  // per 15 minutes so about 6 hours fit on screen. It scrolls sideways.
+  // a minute so about 6 hours fit on screen. It scrolls sideways.
   function strip(a, px) {
     const total = (TODAY + 1) * SPD;
     const W = Math.round(total * px);
-    const bad = new Set();
-    for (const b of a.result.breaches) for (const i of b.slots) bad.add(i);
-    const y = (i) => (a.slots[i] === 'W' ? 40 : 76);
-    let d = '';
-    let prev = null;
-    for (let i = 0; i <= a.nowSlot && i < total; i++) {
-      const yy = y(i);
-      const x = (i * px).toFixed(1);
-      d += prev == null ? `M${x} ${yy}` : yy !== prev ? ` L${x} ${prev} L${x} ${yy}` : '';
-      prev = yy;
-    }
-    const nowX = (a.nowSlot + (a.wn.min % SLOT_MIN) / SLOT_MIN) * px;
-    d += ` L${nowX.toFixed(1)} ${prev}`;
-    let red = '';
-    for (let i = 0; i <= a.nowSlot; i++) {
-      if (bad.has(i) && a.slots[i] === 'W') red += `<line x1="${(i * px).toFixed(1)}" y1="40" x2="${((i + 1) * px).toFixed(1)}" y2="40" class="pen-red"/>`;
-    }
+    const d = penPath(a, 0, a.nowSlot + 1, px, 40, 76);
+    const nowX = (a.nowSlot + 1) * px;
+    const red = breachRuns(a, 0, a.nowSlot + 1).map(([p, q]) => `<line x1="${(p * px).toFixed(1)}" y1="40" x2="${(q * px).toFixed(1)}" y2="40" class="pen-red"/>`).join('');
     let grid = '';
-    for (let h = 0; h <= total / 4; h++) {
-      const x = (h * 4 * px).toFixed(1);
+    for (let h = 0; h <= total / SPH; h++) {
+      const x = (h * SPH * px).toFixed(1);
       const hr = h % 24;
       const cls = hr === 0 ? 'g-day' : hr % 6 ? 'g-h' : 'g-6';
       grid += `<line x1="${x}" y1="${hr === 0 ? 0 : 22}" x2="${x}" y2="94" class="${cls}"/>`;
-      for (const q of [1, 2, 3]) grid += `<line x1="${((h * 4 + q) * px).toFixed(1)}" y1="${q === 2 ? 52 : 54}" x2="${((h * 4 + q) * px).toFixed(1)}" y2="58" class="g-q"/>`;
+      for (const q of [1, 2, 3]) grid += `<line x1="${((h + q / 4) * SPH * px).toFixed(1)}" y1="${q === 2 ? 52 : 54}" x2="${((h + q / 4) * SPH * px).toFixed(1)}" y2="58" class="g-q"/>`;
       const label = hr === 0 ? dayName(a.day0 + h / 24) : hr === 12 ? 'Noon' : String(hr > 12 ? hr - 12 : hr);
       // The date at midnight takes the room of the first hour labels after it.
-      if (hr === 0 || hr * 4 * px > 96) grid += `<text x="${(+x + 3).toFixed(1)}" y="15" class="${hr === 0 ? 't-day' : 't-h'}">${esc(label)}</text>`;
+      if (hr === 0 || hr * SPH * px > 96) grid += `<text x="${(+x + 3).toFixed(1)}" y="15" class="${hr === 0 ? 't-day' : 't-h'}">${esc(label)}</text>`;
     }
     return `<div class="strip"><div class="strip-rows"><span>Work</span><span>Rest</span></div>
       <div class="strip-scroll" aria-label="Work and rest, 6 hours at a time. Drag sideways to look back.">
@@ -445,18 +544,36 @@
       </svg></div></div>`;
   }
 
-  // The work and rest changes on one day, with times on the base-zone clock.
-  function changes(a, dayIdx) {
+  // What an entry carries beyond the change itself: the driver's comment, a correction, a location
+  // reworded, an entry added afterwards, or where it came from. These are the "comments" flagged
+  // on the Compliance View graph (EWD Standards s 29(2)(j)).
+  function entryNotes(e) {
+    const out = [];
+    if (e.origin === 'Historic') out.push('Historic: entered by the record keeper from a written work diary');
+    if (e.origin === 'External') out.push('External: from another EWD provider');
+    if (e.added) out.push(`Added afterwards, at ${e.addedText || 'a later time'}`);
+    if (e.place && e.loc != null && e.loc !== '' && e.loc !== `${e.place[0]} ${e.place[1]}`.trim()) out.push(`Location reworded by the driver (GPS: ${e.place[0] ? `${e.place[0]} ${e.place[1]}` : 'not available'})`);
+    (e.edits || []).forEach((x) => out.push(`Corrected${x.text ? ` (${x.text})` : ''}: ${x.comment}`));
+    if (e.comment) out.push(`Comment: ${e.comment}`);
+    return out;
+  }
+  const hasComment = (e) => entryNotes(e).some((n) => !/^(Historic|External)/.test(n));
+
+  // The work and rest changes on one day, with times on the base-zone clock. With `opts.fix`,
+  // entries the driver can still correct get a Correct button.
+  function changes(a, dayIdx, opts = {}) {
     const dayStart = epochAt(a.d.zone, a.day0 + dayIdx, 0);
     const dayEnd = epochAt(a.d.zone, a.day0 + dayIdx + 1, 0);
     const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
     const optionNotes = (a.d.optionLog || []).map((h) => ({ t: h.t, text: `Work option changed to ${RULESETS[h.ruleset].name}` }));
-    const notes = (a.d.coLog || []).concat(optionNotes).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
+    const removed = (a.d.removed || []).map((e) => ({ t: e.t, text: `Entry removed: start ${e.type === 'W' ? 'work' : 'rest'} at ${wall(a.d.zone, e.t).text}, ${entryLoc(e)}. Driver's comment: ${e.removeComment}` }));
+    const notes = (a.d.coLog || []).concat(optionNotes, a.d.notes || [], removed).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
     if (!rows.length && !notes.length) return '<p class="empty">No work or rest changes on this day.</p>';
     const all = rows.concat(notes).sort((x, y) => x.t - y.t);
     const label = { W: 'Start work', R: 'Start rest' };
-    return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th></tr></thead><tbody>
-      ${all.map((e) => e.note ? `<tr class="c-N"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="3">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td></tr>`).join('')}
+    const fix = opts.fix || (() => false);
+    return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>Odometer</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th>${opts.fix ? '<th><span class="vh">Correct</span></th>' : ''}</tr></thead><tbody>
+      ${all.map((e) => e.note ? `<tr class="c-N"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="${opts.fix ? 5 : 4}">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}${e.origin && e.origin !== 'EWD' ? ' c-hist' : ''}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(entryLoc(e))}${entryNotes(e).map((n) => `<small class="note">${esc(n)}</small>`).join('')}</td><td class="num">${e.odo != null ? `${Number(e.odo).toLocaleString('en-AU')} km` : '—'}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td>${opts.fix ? `<td>${fix(e) ? `<button type="button" class="link" data-fix="${esc(e.id)}">Correct</button>` : ''}</td>` : ''}</tr>`).join('')}
     </tbody></table></div>`;
   }
 
@@ -464,8 +581,9 @@
   // while on work and dashed while resting as the vehicle moved (two-up), and where the driver is now.
   function map(a, width) {
     const since = a.now - 24 * 3600000;
-    const ev = a.d.events.filter((e) => e.t >= since);
-    const before = a.d.events.filter((e) => e.t < since).pop();
+    const placed = a.d.events.filter((e) => e.place && e.place[2] != null);
+    const ev = placed.filter((e) => e.t >= since);
+    const before = placed.filter((e) => e.t < since).pop();
     if (before) ev.unshift(before);
     const pts = ev.map((e) => e.place).concat([a.pos]);
     const lats = pts.map((p) => p[2]);
@@ -635,23 +753,46 @@
   const SPEED_WINDOW_S = 10;
   const SPEED_DROP_TOP = 2;
 
+  // Faults the driver can report: those the app can't detect itself (EWD Standards s 9(1)(b)), and a
+  // lost, stolen or destroyed phone.
+  const FAULT_KINDS = {
+    power: 'Power supply failure',
+    equipment: 'Communications or display equipment failure',
+    lost: 'Phone lost, stolen or destroyed',
+    other: 'Something else is not working',
+  };
+  // What to do when the diary isn't working: drivers' and record keepers' guides (NHVR, 2018 and 2021).
+  const FAULT_STEPS = [
+    'Tell your record keeper within 2 business days. Sending this report tells them.',
+    'Your record keeper tells the NHVR, also within 2 business days.',
+    'If the app cannot keep your diary, keep supplementary records or use a written work diary until it is working again.',
+    'Keep making entries in the app if it still lets you: they are kept on the phone and sent when it can.',
+  ];
+  // Communications (EWD Standards s 9(1)(a)(iv), (c), s 19(3)): data that hasn't gone is retried every
+  // 15 minutes, and after the first try and three retries it's a communications failure.
+  const RETRY_MIN = 15;
+  const COMMS_FAIL_MIN = 4 * RETRY_MIN;
+
   function mountDriver(root, opts = {}) {
     let view = TODAY;
-    let sheetOpen = null; // 'setup' | 'vehicle' | 'settings'
-    // The strip follows the time now until the driver drags it, and goes back to following
-    // after two minutes untouched, or when they tap Now.
+    // 'setup' | 'vehicle' | 'settings' | 'codriver' | 'menu' | 'confirm' | 'add' | 'fix:<id>' |
+    // 'twoup' | 'signout' | 'fault' | 'privacy'
+    let sheetOpen = null;
     let follow = true;
     let touchedAt = 0;
     let scrollX = null;
     let lastA = null;
     let armed = null; // { act, until }: the first of the two taps a change needs
     let armTimer = 0;
-    // Speed. A real app takes a reading from the phone's GPS about once a second; here the readings
-    // are simulated around the speed picked in the mock-up controls, with the odd GPS jump.
+    let pendingCo = null; // { co, apply(me) }: a two-up arrangement waiting on the declaration
+    let afterConfirm = null; // what to do once the record is confirmed (sign out, or start a period)
+    let confirmWhy = '';
+    let sheetMsg = '';
     let simSpeed = 0;
-    const readings = []; // { t, v } in km/h, the last SPEED_WINDOW_S seconds
-    let movingShown = false; // whether the last render saw the vehicle moving
-    let movePrompted = false; // beeped for this time moving on rest
+    let gpsOn = true;
+    const readings = [];
+    let movingShown = false;
+    let movePrompted = false;
     function addReading(v) {
       const t = Date.now();
       readings.push({ t, v });
@@ -672,28 +813,115 @@
     function speedText() {
       return `Last GPS reading ${Math.round(lastSpeed())} km/h · ${SPEED_WINDOW_S}-second average ${Math.round(avgSpeed())} km/h`;
     }
-    const fired = new Set(); // alarm steps already given, as 'stopEpoch:minutes'
+    const fired = new Set();
     let alarmEl = null;
     let beepTimer = 0;
 
+    // ---- Details, sign-in and the record's state ----
+
+    const complete = (me) => !!(me && me.name && me.licence && me.licence.no && me.dob && me.pin && me.base && me.recordLocation && me.consent);
+    const startOfToday = (me) => epochAt(me.zone, wall(me.zone, nowMs()).day, 0);
+    const confirmedTo = (me) => me.confirmedTo || 0;
+    const unconfirmed = (me) => me.events.filter((e) => e.t >= confirmedTo(me) && (e.origin || 'EWD') === 'EWD');
+    // Confirmation is due at the end of each day, and before a new period once entries are more
+    // than 24 hours old (EWD Standards s 14(3)).
+    const dueDays = (me) => {
+      const sot = startOfToday(me);
+      const days = new Set(unconfirmed(me).filter((e) => e.t < sot).map((e) => wall(me.zone, e.t).day));
+      return [...days].sort();
+    };
+    const overdue = (me) => unconfirmed(me).some((e) => nowMs() - e.t > 24 * 3600000);
+    const canFix = (me) => (e) => (e.origin || 'EWD') === 'EWD' && e.t >= confirmedTo(me);
+
+    function note(me, text, t = nowMs()) {
+      me.notes = [...(me.notes || []), { t, text }];
+    }
+
+    // Data goes to the record keeper (through the provider's server) on every change and every
+    // 15 minutes, when there is a connection (EWD Standards s 19, 20).
+    function sync(me) {
+      const s = me.sync || {};
+      if (s.offline) return;
+      const dirty = (me.updated || 0) > (s.lastSent || 0);
+      if (dirty || nowMs() - (s.lastSent || 0) >= RETRY_MIN * 60000) {
+        me.sync = { ...s, lastSent: nowMs() };
+        saveMe(me, { touch: false });
+      }
+    }
+    function commsState(me) {
+      const s = me.sync || {};
+      const dirty = (me.updated || 0) > (s.lastSent || 0);
+      if (!s.offline) return null;
+      const since = Math.max(s.lastSent || 0, s.offlineSince || 0);
+      const mins = (nowMs() - since) / 60000;
+      if (!dirty && mins < 24 * 60) return { level: 'info', text: `No connection. Everything up to ${wall(me.zone, s.lastSent || since).text} has been sent.` };
+      if (mins >= 24 * 60) return { level: 'critical', text: `Critical communications failure: no connection for over 24 hours. Your entries are kept on the phone and you can keep making them. Tell your record keeper.` };
+      if (mins >= COMMS_FAIL_MIN) return { level: 'warn', text: `Communications failure: your entries since ${wall(me.zone, since).text} haven't reached your record keeper. They are kept on the phone and the app tries again every ${RETRY_MIN} minutes. You can keep making entries.` };
+      return { level: 'info', text: `Not sent yet: no connection. Trying again every ${RETRY_MIN} minutes.` };
+    }
+    // Faults the app finds itself (EWD Standards s 9(1)(a)): the clock set back before the last
+    // entry (tamper), and the phone failing to keep the diary (memory).
+    function detectFaults(me) {
+      const lastMade = Math.max(0, ...me.events.map((e) => e.created || e.t));
+      const out = [];
+      if (nowMs() < lastMade - 60000) out.push({ kind: 'tamper', text: `The phone's clock is behind your last entry (made at ${when(me.zone, lastMade)}). Check the date and time settings. This has been recorded.` });
+      if (storageFailed) out.push({ kind: 'memory', text: 'The phone could not save your diary. Free up storage, and keep supplementary records until it saves again.' });
+      if (!gpsOn) out.push({ kind: 'gps', text: 'GPS is not available. Type in where you are for each change.' });
+      out.forEach((f) => {
+        if (f.kind === 'gps') return;
+        const seen = (me.faults || []).some((x) => x.kind === f.kind && nowMs() - x.t < 3600000);
+        if (!seen) {
+          me.faults = [...(me.faults || []), { t: nowMs(), kind: f.kind, text: f.text, auto: true }];
+          saveMe(me);
+        }
+      });
+      return out;
+    }
+
+    // ---- Forms ----
+
     function setupForm(me, mode) {
       const first = mode === 'setup';
-      return `<form class="sheet-form" id="drv-form">
-        <h2>${first ? 'Welcome' : mode === 'vehicle' ? 'Change vehicle' : 'Settings'}</h2>
-        ${first ? '<p>Enter your details once. You can change the vehicle and work option at any time.</p>' : ''}
-        ${mode !== 'vehicle' ? `<label>Your name<input id="f-name" required maxlength="60" value="${esc(me && me.name)}" autocomplete="name"></label>` : ''}
-        ${mode !== 'vehicle' ? `<label>Mobile number <small>so your manager can call you</small><input id="f-phone" type="tel" maxlength="16" value="${esc(me && me.phone)}" autocomplete="tel" inputmode="tel"></label>` : ''}
+      const finish = mode === 'complete';
+      const full = mode !== 'vehicle';
+      const lic = (me && me.licence) || {};
+      return `<form class="sheet-form" id="drv-form" novalidate>
+        <h2>${first ? 'Welcome' : finish ? 'Finish your details' : mode === 'vehicle' ? 'Change vehicle' : 'My details'}</h2>
+        ${first ? '<p>Enter your details once. Your licence details make your unique driver identifier, which keeps your diary with you if you change apps.</p>' : ''}
+        ${finish ? '<p>The EWD Standards need your licence details, date of birth, base and record location, and a PIN to sign in.</p>' : ''}
+        ${full ? `<fieldset><legend>You</legend>
+          <label>Name, as on your driver licence<input id="f-name" required maxlength="60" value="${esc(me && me.name)}" autocomplete="name"></label>
+          <div class="two"><label>Licence number<input id="f-lic" required maxlength="12" value="${esc(lic.no)}" autocapitalize="characters" autocomplete="off"></label>
+          <label>Licence state<select id="f-lic-state">${STATES.concat('OTH').map((x) => `<option${x === (lic.state || 'QLD') ? ' selected' : ''}>${x}</option>`).join('')}</select></label></div>
+          <label>Date of birth<input id="f-dob" type="date" required value="${esc(me && me.dob)}" max="${dayDate(wall('QLD', nowMs()).day - 365 * 16)}"></label>
+          <p class="hint" id="f-udi">${udi(me) ? `Unique driver identifier: <b>${esc(udi(me))}</b>` : 'Your unique driver identifier shows here.'}</p>
+          <label>Mobile number <small>so your manager can call you</small><input id="f-phone" type="tel" maxlength="16" value="${esc(me && me.phone)}" autocomplete="tel" inputmode="tel"></label>
+          <div class="two"><label>${me && me.pin ? 'New PIN <small>blank keeps it</small>' : 'PIN to sign in'}<input id="f-pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="new-password"${me && me.pin ? '' : ' required'}></label>
+          <label>PIN again<input id="f-pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label></div>
+        </fieldset>` : ''}
+        <fieldset><legend>Vehicle and work</legend>
         <label>Vehicle registration<input id="f-rego" required maxlength="9" value="${esc(me && me.rego)}" autocapitalize="characters"></label>
-        ${mode !== 'vehicle' ? `<label>Work option<select id="f-option">${optionsHtml(me ? me.ruleset : 'standard-solo')}</select></label>
-        <label id="f-co-wrap"${me && RULESETS[me.ruleset].twoUp ? '' : ' hidden'}>Co-driver<select id="f-co">${coOptions(me)}</select></label>
+        ${full ? `<label>Work and rest option<select id="f-option">${optionsHtml(me ? me.ruleset : 'standard-solo')}</select></label>
+        <label id="f-acc-wrap"${me && optionKind(me.ruleset) !== 'Standard' ? '' : ' hidden'}>Accreditation number<input id="f-acc" maxlength="20" value="${esc(me && me.accreditation)}"></label>
+        <label id="f-co-wrap"${me && RULESETS[me.ruleset].twoUp ? '' : ' hidden'}>Co-driver<select id="f-co">${coOptions(me)}</select></label>` : ''}
+        </fieldset>
+        ${full ? `<fieldset><legend>Base and records</legend>
         <label>Base time zone (state)<select id="f-zone">${statesHtml(me ? me.zone : 'QLD')}</select></label>
-        <p class="hint">All times are recorded in your base time zone, even when you drive into another state.</p>` : ''}
-        ${first ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with a sample fortnight of entries, to try it out</label>' : ''}
-        <div class="form-buttons">${first ? '' : '<button type="button" class="ghost" id="f-cancel">Cancel</button>'}<button type="submit" class="primary">${first ? 'Start' : 'Save'}</button></div>
+        <p class="hint">All times are recorded in your base time zone, even when you drive into another state.</p>
+        <label>Driver base <small>town or depot you work from</small><input id="f-base" required maxlength="60" value="${esc(me && me.base)}"></label>
+        <label>Record location <small>where your record keeper keeps your records</small><input id="f-recloc" required maxlength="100" value="${esc(me && me.recordLocation)}"></label>
+        </fieldset>` : ''}
+        ${first || finish ? `<fieldset><legend>Switching from a written diary</legend>
+          <label class="check"><input type="checkbox" id="f-wwd"> I've been using a written work diary</label>
+          <label id="f-wwd-wrap" hidden>Written work diary number <small>on its cover</small><input id="f-wwd-no" maxlength="12"></label>
+          <p class="hint">Keep your written diary with you for 28 days. Make your last entry in it in 15-minute blocks; from here on time is counted to the minute.</p></fieldset>
+          <label class="check"><input type="checkbox" id="f-consent" required> I agree to my licence details going to the app's provider to make my unique driver identifier, and to my diary going to my record keeper. <button type="button" class="link" id="f-privacy">How my information is used</button></label>` : ''}
+        ${first ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with four weeks of sample entries, to try it out</label>' : ''}
+        <p class="form-msg" id="f-msg" role="alert"></p>
+        <div class="form-buttons">${first || finish ? '' : '<button type="button" class="ghost" id="f-cancel">Cancel</button>'}<button type="submit" class="primary">${first ? 'Start' : 'Save'}</button></div>
       </form>`;
     }
 
-    // The fleet's other drivers, for choosing a two-up co-driver.
     function fleetDrivers(me) {
       return linkPartner(sampleDrivers(nowMs()), me).filter((d) => !me || d.name !== me.name);
     }
@@ -701,11 +929,15 @@
       const cur = me && me.coDriver ? me.coDriver.id : '';
       return `<option value="">Not chosen yet</option>${fleetDrivers(me).map((d) => `<option value="${esc(d.id)}"${d.id === cur ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}`;
     }
-
-    // The two-up option a solo co-driver would switch to on confirming.
     function partnerSwitch(me) {
       const d = fleetDrivers(me).find((x) => x.id === me.coDriver.id);
       return d && !RULESETS[d.ruleset].twoUp ? (TWO_UP_OF[d.ruleset] || 'standard-two-up') : null;
+    }
+    // The co-driver's details the two-up declaration and Compliance View show (s 27(1)(h)).
+    function coDetails(me, id) {
+      const d = fleetDrivers(me).find((x) => x.id === id);
+      if (!d) return null;
+      return { id: d.id, name: d.name, licence: d.licence, option: optionKind(d.ruleset), ruleset: d.ruleset };
     }
 
     function coPicker(me) {
@@ -720,44 +952,183 @@
           <small class="what">${esc(stateText(x).split(' since')[0])}</small></button></li>`;
       }).join('');
       return `<div class="sheet-form co-pick"><h2>Co-driver</h2>
-        <p>Choose the driver you're working two-up with. They get a request to confirm on their phone, and their name goes on your changes once they confirm.</p>
+        <p>Choose the driver you're working two-up with. You make the two-up declaration, then they get a request to confirm on their phone.</p>
         <ul class="co-list">${items}</ul>
         <div class="form-buttons">${cur ? '<button type="button" class="ghost" id="co-clear">No co-driver</button>' : ''}<button type="button" class="ghost" id="f-cancel">Cancel</button></div></div>`;
     }
 
+    const declText = (lines) => lines.map((l) => (Array.isArray(l) ? `<ul>${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p>${esc(l)}</p>`)).join('');
+    const pinField = (id, label = 'Your PIN, to sign this') => `<label>${label}<input id="${id}" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password" required></label>`;
+
+    function twoUpSheet(me) {
+      const c = pendingCo.co;
+      return `<form class="sheet-form" id="tu-form"><h2>Two-up declaration</h2>
+        <dl class="kv"><dt>Your co-driver</dt><dd>${esc(c.name)}</dd><dt>Their licence</dt><dd>${esc(c.licence ? `${c.licence.state} ${c.licence.no}` : 'not given')}</dd><dt>Their work and rest option</dt><dd>${esc(c.option || '')}</dd></dl>
+        <div class="decl">${declText(window.EWDKit.DECLARATIONS.twoUp(me.name))}</div>
+        ${pinField('tu-pin')}
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Submit declaration</button></div></form>`;
+    }
+
+    function confirmSheet(me) {
+      const a = analyse(me, nowMs());
+      const from = Math.max(confirmedTo(me), a.slotEpoch(0));
+      const d0 = wall(me.zone, from).day;
+      const days = [];
+      for (let d = d0; d <= wall(me.zone, nowMs()).day; d++) {
+        const idx = d - a.day0;
+        if (idx < 0) continue;
+        let w = 0;
+        const end = idx === TODAY ? a.nowSlot + 1 : (idx + 1) * SPD;
+        for (let i = idx * SPD; i < end; i++) if (a.slots[i] === 'W') w++;
+        const n = unconfirmed(me).filter((e) => wall(me.zone, e.t).day === d).length;
+        days.push(`<li><b>${esc(idx === TODAY ? 'Today, so far' : dayName(d))}</b> · work ${hm(w)} · rest ${hm(end - idx * SPD - w)} · ${n} entr${n === 1 ? 'y' : 'ies'}</li>`);
+      }
+      return `<form class="sheet-form" id="cf-form"><h2>Confirm your record</h2>
+        ${confirmWhy ? `<p class="form-note">${esc(confirmWhy)}</p>` : ''}
+        <p>Entries from ${esc(when(me.zone, from))} to now:</p><ul class="cf-days">${days.join('')}</ul>
+        <p class="small">Check them on your sheet and in your changes. To fix something, cancel and use Correct on that entry.</p>
+        <div class="decl">${declText(window.EWDKit.DECLARATIONS.confirm())}</div>
+        ${pinField('cf-pin')}
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Correct something first</button><button type="submit" class="primary">Submit my record</button></div></form>`;
+    }
+
+    const localInput = (me, t) => `${dayDate(wall(me.zone, t).day)}T${wall(me.zone, t).text}`;
+    function fromLocal(me, v) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(v || '');
+      if (!m) return null;
+      return epochAt(me.zone, Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000, +m[4] * 60 + +m[5]);
+    }
+
+    function addSheet(me) {
+      const last = me.events[me.events.length - 1];
+      return `<form class="sheet-form" id="add-form"><h2>Add a missed entry</h2>
+        <p>For a change you didn't record at the time. It goes in your record marked as added afterwards. Times are on ${esc(me.zone)} time.</p>
+        <div class="seg" role="radiogroup" aria-label="Change"><label><input type="radio" name="add-type" value="W" checked> Start work</label><label><input type="radio" name="add-type" value="R"> Start rest</label></div>
+        <label>When<input id="add-t" type="datetime-local" required min="${localInput(me, Math.max(confirmedTo(me), epochAt(me.zone, wall(me.zone, nowMs()).day - TODAY, 0)))}" max="${localInput(me, nowMs())}"></label>
+        <label>Where<input id="add-loc" required maxlength="60" value="${esc(last ? entryLoc(last) : '')}"></label>
+        <label>Odometer (km)<input id="add-odo" inputmode="numeric" maxlength="8" value="${last && last.odo != null ? last.odo : ''}"></label>
+        <label>Comment <small>why it was missed</small><input id="add-comment" maxlength="200"></label>
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Add entry</button></div></form>`;
+    }
+
+    function fixSheet(me, id) {
+      const e = me.events.find((x) => x.id === id);
+      if (!e) return '<p>That entry is no longer there.</p>';
+      return `<form class="sheet-form" id="fix-form"><h2>Correct an entry</h2>
+        <p>Start ${e.type === 'W' ? 'work' : 'rest'} at ${esc(when(me.zone, e.t))}, ${esc(entryLoc(e))}. The entry as it was stays in your record with your comment.</p>
+        <label>When<input id="fix-t" type="datetime-local" required value="${localInput(me, e.t)}"></label>
+        <label>Where<input id="fix-loc" required maxlength="60" value="${esc(entryLoc(e))}"></label>
+        <label>Odometer (km)<input id="fix-odo" inputmode="numeric" maxlength="8" value="${e.odo != null ? e.odo : ''}"></label>
+        <label>Comment <small>needed for every correction</small><input id="fix-comment" required maxlength="200"></label>
+        <label class="check"><input type="checkbox" id="fix-remove"> Remove this entry: it was made by mistake</label>
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Save correction</button></div></form>`;
+    }
+
+    function signOutSheet(me) {
+      const a = lastA;
+      const onWork = a && a.state === 'W';
+      const needs = unconfirmed(me).length > 0;
+      return `<form class="sheet-form" id="so-form"><h2>Sign out</h2>
+        <fieldset class="radios">
+          ${onWork ? `<label><input type="radio" name="so" value="rest"${restLocked('R') ? ' disabled' : ' checked'}> Start rest, then sign out${restLocked('R') ? ' <small>(stop the vehicle first)</small>' : ''}</label>` : ''}
+          <label><input type="radio" name="so" value="keep"${onWork && !restLocked('R') ? '' : ' checked'}> Stay on ${onWork ? 'work' : 'rest'} and sign out</label>
+          ${needs ? '<label><input type="radio" name="so" value="confirm"> Confirm my record, then sign out</label>' : ''}
+        </fieldset>
+        <p class="small">Your entries go to your record keeper when you sign out${me.sync && me.sync.offline ? ', as soon as there is a connection' : ''}.</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Sign out</button></div></form>`;
+    }
+
+    function faultSheet() {
+      return `<form class="sheet-form" id="fault-form"><h2>Report a fault</h2>
+        <fieldset class="radios">${Object.entries(FAULT_KINDS).map(([k, t], i) => `<label><input type="radio" name="fault" value="${k}"${i ? '' : ' checked'}> ${esc(t)}</label>`).join('')}</fieldset>
+        <label>What happened<textarea id="fault-text" rows="3" maxlength="400"></textarea></label>
+        <ol class="steps">${FAULT_STEPS.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div></form>`;
+    }
+
+    function privacySheet() {
+      return `<div class="sheet-form"><h2>How your information is used</h2>
+        <p>This app is an electronic work diary. It records your work and rest changes with the time, the GPS location and the place name, the odometer and the vehicle, against your unique driver identifier.</p>
+        <ul><li>Your record keeper gets your diary at least once a day, and keeps it for 3 years.</li>
+        <li>The app's provider stores it in Australia, and passes your last 28 days to another approved EWD provider when you sign in to their app.</li>
+        <li>An authorised officer can see it in the Compliance View at the roadside, and can email a report of it to themselves. Their email address isn't shown to you or your record keeper.</li>
+        <li>Only fatigue-management information shows in the Compliance View.</li></ul>
+        <p class="small">EWD Privacy Policy (NHVR, 2018). This mock-up keeps everything in this browser only.</p>
+        <div class="form-buttons"><button type="button" class="primary" id="f-cancel">Close</button></div></div>`;
+    }
+
+    function menuSheet(me) {
+      const night = me.display === 'night';
+      return `<div class="sheet-form menu"><h2>Menu</h2><ul class="menu-list">
+        <li><button type="button" data-go="cv">${window.EWDKit.ICONS.compliance} Compliance View <small>for an authorised officer</small></button></li>
+        <li><button type="button" data-go="add">Add a missed entry</button></li>
+        <li><button type="button" data-go="confirm"${unconfirmed(me).length ? '' : ' disabled'}>Confirm my record${unconfirmed(me).length ? '' : ' <small>nothing to confirm</small>'}</button></li>
+        <li><button type="button" data-go="vehicle">Change vehicle</button></li>
+        <li><button type="button" data-go="settings">My details and work option</button></li>
+        <li><button type="button" data-go="fault">Report a fault</button></li>
+        <li><button type="button" data-go="display">Display: ${night ? 'night (dark)' : 'day (bright)'} <small>tap to switch</small></button></li>
+        <li><button type="button" data-go="privacy">How my information is used</button></li>
+        <li><button type="button" data-go="signout">Sign out</button></li>
+      </ul><div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Close</button></div></div>`;
+    }
+
+    function signInScreen(me) {
+      return `<form class="sheet-form signin" id="si-form"><h2>Sign in</h2>
+        <p><b>${esc(me.name)}</b><br><small>Licence ${esc(me.licence.state)} ${esc(me.licence.no)} · ${esc(udi(me))}</small></p>
+        ${pinField('si-pin', 'PIN')}
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="submit" class="primary">Sign in</button></div>
+        <p class="small">Signing in loads your last 28 days, including entries from other approved EWDs you have used. Only you can make entries in your diary.</p>
+        <p class="small"><button type="button" class="link" id="si-reset">Not you? Start again</button></p></form>`;
+    }
+
+    // ---- Drawing ----
+
     function render(reuse) {
       const me = loadMe();
-      if (me && sheetOpen === 'codriver') {
-        root.innerHTML = `<div class="drv">${coPicker(me)}</div>`;
-        const pick = (co) => { sheetOpen = null; saveWithPair(me, { ...me, coDriver: co }); };
-        root.querySelectorAll('[data-co]').forEach((b) => b.addEventListener('click', () => {
-          const d = fleetDrivers(me).find((x) => x.id === b.dataset.co);
-          pick({ id: d.id, name: d.name, status: 'pending', at: nowMs() });
-        }));
-        const clear = root.querySelector('#co-clear');
-        if (clear) clear.addEventListener('click', () => pick(null));
-        root.querySelector('#f-cancel').addEventListener('click', () => { sheetOpen = null; render(); });
-        return;
-      }
-      if (!me || sheetOpen) {
-        root.innerHTML = `<div class="drv">${setupForm(me, me ? sheetOpen : 'setup')}</div>`;
+      const wrap = (html) => `<div class="drv${me && me.display === 'night' ? ' night' : ''}">${html}</div>`;
+      if (!complete(me)) {
+        root.innerHTML = wrap(setupForm(me, me ? 'complete' : 'setup'));
         bindForm(me);
         return;
       }
+      if (!me.signedIn) {
+        hideAlarm();
+        root.innerHTML = wrap(signInScreen(me));
+        bindSignIn(me);
+        return;
+      }
+      if (sheetOpen) {
+        const kind = sheetOpen.split(':')[0];
+        const html = {
+          setup: () => setupForm(me, 'settings'), vehicle: () => setupForm(me, 'vehicle'), settings: () => setupForm(me, 'settings'),
+          codriver: () => coPicker(me), menu: () => menuSheet(me), confirm: () => confirmSheet(me), add: () => addSheet(me),
+          fix: () => fixSheet(me, sheetOpen.slice(4)), twoup: () => twoUpSheet(me), signout: () => signOutSheet(me),
+          fault: () => faultSheet(me), privacy: () => privacySheet(me),
+        }[kind];
+        if (html) {
+          root.innerHTML = wrap(html());
+          bindSheet(me, kind);
+          return;
+        }
+        sheetOpen = null;
+      }
+      sync(me);
       const a = reuse === true && lastA ? lastA : analyse(me, nowMs());
       lastA = a;
       const old = root.querySelector('.strip-scroll');
       if (old) scrollX = old.scrollLeft;
       if (!follow && nowMs() - touchedAt > 120000) follow = true;
       if (follow) view = TODAY;
-      // 6 hours (24 blocks) across the strip.
       const stripW = Math.max(200, Math.min(448, (root.clientWidth || 390)) - 32 - 44);
-      const px = stripW / 24;
+      const px = stripW / (6 * SPH);
       let dayWork = 0;
       for (let q = 0; q < SPD; q++) if (a.slots[view * SPD + q] === 'W') dayWork++;
       const twoUp = RULESETS[me.ruleset].twoUp;
-      // Above walking pace the vehicle is moving: a two-up driver on rest is in the berth, and a
-      // solo driver on rest must really be working, so the app asks them to start work.
       const moving = trackMove();
       if (moving && a.state === 'R' && !twoUp && !movePrompted) {
         movePrompted = true;
@@ -766,16 +1137,25 @@
       }
       if (!moving) movePrompted = false;
       const today = breachesOn(a, TODAY);
-      const lastEv = me.events[me.events.length - 1];
-      const canUndo = lastEv && nowMs() - lastEv.t < 5 * 60000;
-      // Minutes until this work stretch has to end, to the minute.
       const toStop = a.state === 'W' && a.stretch.stopEpoch ? Math.ceil((a.stretch.stopEpoch - nowMs()) / 60000) : null;
-      root.innerHTML = `<div class="drv">
+      const comms = commsState(me);
+      const faults = detectFaults(me);
+      const due = dueDays(me);
+      const lastEv = me.events[me.events.length - 1];
+      const detailsOpen = lastEv && !lastEv.detailsDone && (lastEv.origin || 'EWD') === 'EWD' && nowMs() - (lastEv.created || lastEv.t) < 15 * 60000;
+      const sent = me.sync && me.sync.lastSent;
+      const mgrNote = (me.mgrNotes || []).filter((n) => !n.seen);
+      root.innerHTML = wrap(`
         <header class="drv-top">
-          <div><h1>${esc(me.name)}</h1><p class="sub">${esc(RULESETS[me.ruleset].name)} · ${esc(me.zone)} time</p></div>
+          <div><h1>${esc(me.name)}</h1><p class="sub">Licence ${esc(me.licence.state)} ${esc(me.licence.no)} · ${esc(me.zone)} time</p><p class="sub">${esc(optionText(me))}</p></div>
           <button class="chip" id="d-vehicle" type="button" aria-label="Change vehicle">${esc(me.rego)}</button>
-          <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
+          <button class="icon cv-btn" id="d-cv" type="button" aria-label="Compliance View" title="Compliance View">${window.EWDKit.ICONS.compliance}</button>
+          <button class="icon" id="d-menu" type="button" aria-label="Menu">⋯</button>
         </header>
+        <p class="sync${comms ? ` sync-${comms.level}` : ''}" role="status">${comms ? esc(comms.text) : sent ? `Sent to your record keeper at ${esc(wall(me.zone, sent).text)}` : 'Not sent yet'}</p>
+        ${faults.map((f) => `<div class="fault" role="alert">${esc(f.text)}</div>`).join('')}
+        ${mgrNote.map((n) => `<div class="mgr-note"><p><b>From ${esc(n.from)}:</b> ${esc(n.text)}</p><button type="button" class="link" data-seen="${n.t}">OK</button></div>`).join('')}
+        ${due.length ? `<div class="confirm-due"><p><b>Confirm your record</b> for ${due.map((d) => esc(dayName(d))).join(', ')}.</p><button type="button" class="primary" id="d-confirm">Confirm</button></div>` : ''}
         ${me.coInvite ? inviteCard(me.coInvite.name, me.coInvite.rego, RULESETS[me.ruleset].twoUp ? null : (TWO_UP_OF[me.ruleset] || 'standard-two-up'), 'inv') : ''}
         ${me.coNote ? `<p class="co-note">${esc(me.coNote)} <button type="button" class="link" id="d-co-note">OK</button></p>` : ''}
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
@@ -784,41 +1164,260 @@
           : moving ? `<p class="moving">Moving at <span class="d-speed">${Math.round(avgSpeed())}</span> km/h${a.state === 'R' ? ' · resting in the berth' : ''}</p>` : ''}
         <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}</div>
         <p class="tap-hint">Tap twice to change</p>
-        ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
+        ${detailsOpen ? detailsCard(me, lastEv) : ''}
         ${toStop != null ? `<p class="next${toStop <= 30 ? ' soon' : ''}">${a.stretch.over || toStop <= 0 ? 'Over a limit: rest now.' : `Rest needed in ${hm(toStop)}, by ${esc(wall(me.zone, a.stretch.stopEpoch).text)}.`}</p>` : ''}
         ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
-        ${today.length ? `<div class="alert"><b>${today.length} breach${today.length === 1 ? '' : 'es'} today</b>${today.slice(0, 2).map((b) => `<p>${esc(b.message)}</p>`).join('')}</div>` : ''}
+        ${today.length ? `<div class="alert"><b>${today.length} potential breach${today.length === 1 ? '' : 'es'} today</b>${today.slice(0, 2).map((b) => `<p>${esc(b.message)}</p>`).join('')}</div>` : ''}
         <div class="day-nav"><button type="button" class="icon" id="d-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
           <div class="day-title"><h2>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))}</h2><small>Work ${hm(dayWork * SLOT_MIN)} this day</small></div>
           <button type="button" class="icon" id="d-next" ${view >= TODAY ? 'disabled' : ''} aria-label="Day after">›</button></div>
         ${strip(a, px)}
         <div class="strip-foot"><span>Drag the sheet to look back</span>${follow ? '' : '<button type="button" class="link" id="d-now">Back to now</button>'}</div>
-        ${changes(a, view)}
+        ${changes(a, view, { fix: canFix(me) })}
+        <p class="add-line"><button type="button" class="link" id="d-add">Add a missed entry</button></p>
         <div class="demo"><h3>Mock-up controls</h3>
           <p>A real app reads the speed from the phone's GPS. Here the readings are simulated, with the odd GPS jump while stopped. Rest locks when the ${SPEED_WINDOW_S}-second average is over ${REST_LOCK_KMH} km/h.</p>
           <div class="seg" role="group" aria-label="Simulated speed">${[[0, 'Stopped'], [4, 'Walking'], [15, '15 km/h'], [100, '100 km/h']].map(([v, t]) => `<button type="button" data-speed="${v}" aria-pressed="${simSpeed === v}">${t}</button>`).join('')}</div>
           <p class="gps" id="d-gps">${speedText()}</p>
+          <div class="seg" role="group" aria-label="Phone signal"><button type="button" data-signal="on" aria-pressed="${!(me.sync && me.sync.offline)}">Signal</button><button type="button" data-signal="off" aria-pressed="${!!(me.sync && me.sync.offline)}">No signal</button></div>
+          <div class="seg" role="group" aria-label="GPS"><button type="button" data-gps="on" aria-pressed="${gpsOn}">GPS on</button><button type="button" data-gps="off" aria-pressed="${!gpsOn}">GPS lost</button></div>
           <button type="button" class="ghost" id="d-skip" ${toStop != null && toStop >= 5 ? '' : 'disabled'}>Skip to next rest alarm</button>
+          <button type="button" class="ghost" id="d-tamper">Set the phone's clock back an hour</button>
           <h3>Co-driver requests</h3>
           ${twoUp && me.coDriver && me.coDriver.status === 'pending' ? `<p>On ${esc(me.coDriver.name)}'s phone:</p>${inviteCard(me.name, me.rego, partnerSwitch(me), 'sim')}` : `<p>See the request a co-driver gets, as if another driver chose you.</p><button type="button" class="ghost" id="d-invite"${me.coInvite ? ' disabled' : ''}>Get a co-driver request</button>`}
-          ${clockOffset ? `<p>The clock is ${hm(clockOffset / 60000)} ahead. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
+          ${clockOffset ? `<p>The clock is ${hm(Math.abs(clockOffset) / 60000)} ${clockOffset > 0 ? 'ahead' : 'behind'}. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
         </div>
-        <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
-      </div>`;
+        <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>`);
+      bindMain(me, a, px, stripW, moving);
+      checkAlarms();
+    }
+
+    // Straight after a change: the location (which the driver can reword), the odometer and a
+    // comment (EWD Standards s 7(1)(a), s 8, s 13(2)).
+    function detailsCard(me, e) {
+      return `<form class="details-card" id="d-details">
+        <p><b>${e.type === 'W' ? 'Start work' : 'Start rest'} at ${esc(wall(me.zone, e.t).text)}</b> · check the details</p>
+        <label>Location${e.place && e.place[2] != null ? ' <small>from GPS; change it if it can be clearer</small>' : ' <small>GPS not available: type where you are</small>'}<input id="dd-loc" maxlength="60" value="${esc(e.place && e.place[2] != null ? entryLoc(e) : (e.loc || ''))}" required></label>
+        <div class="two"><label>Odometer (km)<input id="dd-odo" inputmode="numeric" maxlength="8" value="${e.odo != null ? e.odo : ''}"></label>
+        <label>Comment<input id="dd-comment" maxlength="200" value="${esc(e.comment || '')}"></label></div>
+        <div class="form-buttons"><button type="submit" class="primary">Save details</button></div></form>`;
+    }
+
+    // ---- Binding ----
+
+    const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener('click', fn); };
+    const val = (sel) => { const x = root.querySelector(sel); return x ? x.value.trim() : ''; };
+    const close = () => { sheetOpen = null; sheetMsg = ''; render(); };
+
+    function bindSignIn(me) {
+      root.querySelector('#si-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (pinHash(val('#si-pin')) !== me.pin) { sheetMsg = 'That PIN is not right.'; render(); return; }
+        sheetMsg = '';
+        me.signedIn = true;
+        me.signedInAt = nowMs();
+        saveMe(me);
+      });
+      on('#si-reset', () => { sheetMsg = ''; setClock(0); saveMe(null); });
+    }
+
+    function bindSheet(me, kind) {
+      on('#f-cancel', () => {
+        if (kind === 'confirm') afterConfirm = null;
+        if (kind === 'twoup') pendingCo = null;
+        close();
+      });
+      if (['setup', 'vehicle', 'settings'].includes(kind)) { bindForm(me); return; }
+      if (kind === 'codriver') {
+        root.querySelectorAll('[data-co]').forEach((b) => b.addEventListener('click', () => {
+          const c = coDetails(me, b.dataset.co);
+          pendingCo = { co: c, apply: (m) => saveWithPair(m, { ...m, coDriver: { id: c.id, name: c.name, status: 'pending', at: nowMs() } }) };
+          sheetOpen = 'twoup';
+          render();
+        }));
+        on('#co-clear', () => { sheetOpen = null; saveWithPair(me, { ...me, coDriver: null }); });
+        return;
+      }
+      if (kind === 'menu') {
+        root.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
+          const go = b.dataset.go;
+          if (go === 'cv') { sheetOpen = null; render(); openCV(); return; }
+          if (go === 'display') { me.display = me.display === 'night' ? 'day' : 'night'; saveMe(me, { touch: false }); return; }
+          if (go === 'confirm') { confirmWhy = ''; afterConfirm = null; }
+          sheetOpen = go;
+          render();
+        }));
+        return;
+      }
+      if (kind === 'twoup') {
+        root.querySelector('#tu-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (pinHash(val('#tu-pin')) !== me.pin) { sheetMsg = 'That PIN is not right.'; render(); return; }
+          const p = pendingCo;
+          pendingCo = null;
+          sheetOpen = null;
+          sheetMsg = '';
+          me.declarations = [...(me.declarations || []), { t: nowMs(), kind: 'two-up', co: p.co.name }];
+          note(me, `Two-up declaration made, with ${p.co.name} (licence ${p.co.licence ? `${p.co.licence.state} ${p.co.licence.no}` : 'not given'})`);
+          p.apply(me);
+        });
+        return;
+      }
+      if (kind === 'confirm') {
+        root.querySelector('#cf-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (pinHash(val('#cf-pin')) !== me.pin) { sheetMsg = 'That PIN is not right.'; render(); return; }
+          const t = nowMs();
+          me.confirmedTo = t;
+          me.confirmations = [...(me.confirmations || []), { at: t }];
+          sheetOpen = null;
+          sheetMsg = '';
+          confirmWhy = '';
+          const then = afterConfirm;
+          afterConfirm = null;
+          saveMe(me);
+          if (then) then();
+        });
+        return;
+      }
+      if (kind === 'add') {
+        root.querySelector('#add-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const type = root.querySelector('[name=add-type]:checked').value;
+          const t = fromLocal(me, val('#add-t'));
+          const err = checkTime(me, t, null);
+          if (err) { sheetMsg = err; render(); return; }
+          const before = me.events.filter((x) => x.t < t).pop();
+          if ((before ? before.type : 'R') === type) { sheetMsg = `You were already on ${type === 'W' ? 'work' : 'rest'} then.`; render(); return; }
+          if (!val('#add-loc')) { sheetMsg = 'Say where you were.'; render(); return; }
+          const odo = val('#add-odo') ? Math.round(+val('#add-odo').replace(/\D/g, '')) : null;
+          const ev = { id: newId(), t, type, place: before ? before.place : null, loc: val('#add-loc'), odo, rego: me.rego, created: nowMs(), origin: 'EWD', added: true, addedText: when(me.zone, nowMs()), detailsDone: true };
+          if (val('#add-comment')) ev.comment = val('#add-comment');
+          if (RULESETS[me.ruleset].twoUp && coConfirmed(me)) ev.co = me.coDriver.name;
+          me.events = me.events.concat(ev).sort((x, y) => x.t - y.t);
+          sheetOpen = null;
+          sheetMsg = '';
+          saveMe(me);
+        });
+        return;
+      }
+      if (kind === 'fix') {
+        const id = sheetOpen.slice(4);
+        const f = root.querySelector('#fix-form');
+        if (!f) return;
+        f.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const ev = me.events.find((x) => x.id === id);
+          const comment = val('#fix-comment');
+          if (!comment) { sheetMsg = 'A comment is needed for every correction.'; render(); return; }
+          if (!canFix(me)(ev)) { sheetMsg = 'This entry has been confirmed and cannot be changed.'; render(); return; }
+          if (root.querySelector('#fix-remove').checked) {
+            me.events = me.events.filter((x) => x.id !== id);
+            me.removed = [...(me.removed || []), { ...ev, removedAt: nowMs(), removeComment: comment }];
+          } else {
+            const t = fromLocal(me, val('#fix-t'));
+            const err = checkTime(me, t, id);
+            if (err) { sheetMsg = err; render(); return; }
+            const odo = val('#fix-odo') ? Math.round(+val('#fix-odo').replace(/\D/g, '')) : null;
+            const was = { t: ev.t, loc: entryLoc(ev), odo: ev.odo };
+            const parts = [];
+            if (t !== ev.t) parts.push(`time was ${wall(me.zone, ev.t).text}`);
+            if (val('#fix-loc') !== entryLoc(ev)) parts.push(`location was ${entryLoc(ev)}`);
+            if (odo !== ev.odo) parts.push(`odometer was ${ev.odo != null ? ev.odo : 'blank'}`);
+            if (!parts.length) { sheetMsg = 'Nothing has changed.'; render(); return; }
+            ev.edits = [...(ev.edits || []), { at: nowMs(), comment, from: was, text: parts.join(', ') }];
+            ev.t = t;
+            ev.loc = val('#fix-loc');
+            ev.odo = odo;
+            me.events.sort((x, y) => x.t - y.t);
+          }
+          sheetOpen = null;
+          sheetMsg = '';
+          saveMe(me);
+        });
+        return;
+      }
+      if (kind === 'signout') {
+        root.querySelector('#so-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const v = (root.querySelector('[name=so]:checked') || {}).value;
+          const out = () => {
+            const m = loadMe();
+            m.signedIn = false;
+            sync(m);
+            sheetOpen = null;
+            hideAlarm();
+            saveMe(m, { touch: false });
+          };
+          if (v === 'rest') { change('R'); out(); return; }
+          if (v === 'confirm') { afterConfirm = out; confirmWhy = 'Confirm your record, then you are signed out.'; sheetOpen = 'confirm'; render(); return; }
+          out();
+        });
+        return;
+      }
+      if (kind === 'fault') {
+        root.querySelector('#fault-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const k = root.querySelector('[name=fault]:checked').value;
+          me.faults = [...(me.faults || []), { t: nowMs(), kind: k, text: `${FAULT_KINDS[k]}${val('#fault-text') ? `: ${val('#fault-text')}` : ''}`, reported: true }];
+          me.coNote = 'Fault report sent to your record keeper.';
+          sheetOpen = null;
+          saveMe(me);
+        });
+      }
+    }
+
+    // A time for an added or corrected entry: not in the future, not before the record or in a
+    // confirmed period, not on another entry's minute, and (for a correction) not past the entries
+    // either side, so entries never overlap (EWD Standards s 14(1)(a)).
+    function checkTime(me, t, id) {
+      if (t == null) return 'Enter the date and time.';
+      if (t > nowMs()) return 'That time is in the future.';
+      if (t < confirmedTo(me)) return `Your record is confirmed up to ${when(me.zone, confirmedTo(me))}, and can't be changed before then.`;
+      if (t < epochAt(me.zone, wall(me.zone, nowMs()).day - TODAY, 0)) return 'That is before the 28 days the diary holds.';
+      const others = me.events.filter((x) => x.id !== id);
+      if (others.some((x) => Math.floor(x.t / 60000) === Math.floor(t / 60000))) return 'There is already an entry at that minute.';
+      if (id) {
+        const i = me.events.findIndex((x) => x.id === id);
+        const prev = me.events[i - 1];
+        const next = me.events[i + 1];
+        if ((prev && t <= prev.t) || (next && t >= next.t)) return `A corrected time has to stay between the entries either side${prev ? ` (${wall(me.zone, prev.t).text}` : ' ('}${next ? ` to ${wall(me.zone, next.t).text})` : ' to now)'}. To move it further, remove it and add a missed entry.`;
+      }
+      return '';
+    }
+
+    function bindMain(me, a, px, stripW, moving) {
       root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => tap(b.dataset.act, a)));
-      const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener('click', fn); };
       movingShown = moving;
       on('#d-move-work', () => { movePrompted = false; change('W'); });
-
-      // My request, answered on the co-driver's phone (simulated here).
+      on('#d-cv', openCV);
+      on('#d-menu', () => { sheetOpen = 'menu'; render(); });
+      on('#d-confirm', () => { confirmWhy = ''; afterConfirm = null; sheetOpen = 'confirm'; render(); });
+      on('#d-add', () => { sheetOpen = 'add'; render(); });
+      root.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => { sheetOpen = `fix:${b.dataset.fix}`; render(); }));
+      root.querySelectorAll('[data-seen]').forEach((b) => b.addEventListener('click', () => {
+        me.mgrNotes = (me.mgrNotes || []).map((n) => (String(n.t) === b.dataset.seen ? { ...n, seen: nowMs() } : n));
+        saveMe(me, { touch: false });
+      }));
+      const det = root.querySelector('#d-details');
+      if (det) det.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const ev = me.events[me.events.length - 1];
+        const loc = val('#dd-loc');
+        if (!loc) return;
+        ev.loc = loc;
+        ev.odo = val('#dd-odo') ? Math.round(+val('#dd-odo').replace(/\D/g, '')) : null;
+        ev.comment = val('#dd-comment') || undefined;
+        ev.detailsDone = true;
+        saveMe(me);
+      });
       on('#sim-yes', () => saveWithPair(me, { ...me, coDriver: { ...me.coDriver, status: 'confirmed', at: nowMs() } }));
       on('#sim-no', () => saveMe({ ...me, coDriver: null, coNote: `${me.coDriver.name} declined your co-driver request.` }));
-      on('#d-co-note', () => saveMe({ ...me, coNote: null }));
-      // A request to me from another driver (simulated here).
+      on('#d-co-note', () => saveMe({ ...me, coNote: null }, { touch: false }));
       on('#d-invite', () => {
         unlockAudio();
         const d = fleetDrivers(me).find((x) => !me.coDriver || x.id !== me.coDriver.id);
-        saveMe({ ...me, coInvite: { id: d.id, name: d.name, rego: d.rego } });
+        saveMe({ ...me, coInvite: { id: d.id, name: d.name, rego: d.rego } }, { touch: false });
         const card = root.querySelector('.invite');
         if (card) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
         beep(false);
@@ -826,36 +1425,52 @@
       });
       on('#inv-yes', () => {
         const inv = me.coInvite;
-        const ruleset = RULESETS[me.ruleset].twoUp ? me.ruleset : (TWO_UP_OF[me.ruleset] || 'standard-two-up');
-        saveWithPair(me, { ...withOption(me, ruleset, nowMs()), rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: nowMs() } });
+        const c = coDetails(me, inv.id) || { id: inv.id, name: inv.name };
+        pendingCo = {
+          co: c,
+          apply: (m) => {
+            const ruleset = RULESETS[m.ruleset].twoUp ? m.ruleset : (TWO_UP_OF[m.ruleset] || 'standard-two-up');
+            saveWithPair(m, { ...withOption(m, ruleset, nowMs()), rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: nowMs() } });
+          },
+        };
+        sheetOpen = 'twoup';
+        render();
       });
-      on('#inv-no', () => saveMe({ ...me, coInvite: null }));
+      on('#inv-no', () => saveMe({ ...me, coInvite: null }, { touch: false }));
       root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { simSpeed = +b.dataset.speed; render(true); }));
-      root.querySelector('#d-skip').addEventListener('click', () => skipToAlarm());
-      const clk = root.querySelector('#d-clock');
-      if (clk) clk.addEventListener('click', () => {
+      root.querySelectorAll('[data-signal]').forEach((b) => b.addEventListener('click', () => {
+        const off = b.dataset.signal === 'off';
+        const s = me.sync || {};
+        if (off === !!s.offline) return;
+        me.sync = off ? { ...s, offline: true, offlineSince: nowMs() } : { ...s, offline: false, offlineSince: null };
+        saveMe(me, { touch: false });
+      }));
+      root.querySelectorAll('[data-gps]').forEach((b) => b.addEventListener('click', () => { gpsOn = b.dataset.gps === 'on'; render(true); }));
+      on('#d-skip', () => skipToAlarm());
+      on('#d-tamper', () => { setClock(clockOffset - 3600000); window.dispatchEvent(new Event('fleet-change')); });
+      on('#d-clock', () => {
         // Changes made in the skipped-ahead time haven't happened yet, so they go.
-        me.events = me.events.filter((e) => e.t <= Date.now());
-        me.coLog = (me.coLog || []).filter((n) => n.t <= Date.now());
+        const real = Date.now();
+        me.events = me.events.filter((e) => e.t <= real);
+        me.coLog = (me.coLog || []).filter((n) => n.t <= real);
+        me.notes = (me.notes || []).filter((n) => n.t <= real);
+        if (me.confirmedTo > real) me.confirmedTo = real;
         if (me.optionLog) {
           const first = optionHistory(me)[0].ruleset;
-          me.optionLog = me.optionLog.filter((h) => h.t <= Date.now());
+          me.optionLog = me.optionLog.filter((h) => h.t <= real);
           if (me.optionLog.length && !me.optionLog[0].from) me.optionLog[0].from = first;
           me.ruleset = me.optionLog.length ? me.optionLog[me.optionLog.length - 1].ruleset : first;
         }
-        if (me.coDriver && me.coDriver.at > Date.now()) me.coDriver = null;
+        if (me.coDriver && me.coDriver.at > real) me.coDriver = null;
         setClock(0);
         fired.clear();
         hideAlarm();
         saveMe(me);
       });
-      root.querySelector('#d-vehicle').addEventListener('click', () => { sheetOpen = 'vehicle'; render(); });
-      root.querySelector('#d-settings').addEventListener('click', () => { sheetOpen = 'settings'; render(); });
-      const coBtn = root.querySelector('#d-co');
-      if (coBtn) coBtn.addEventListener('click', () => { sheetOpen = 'codriver'; render(); });
+      on('#d-vehicle', () => { sheetOpen = 'vehicle'; render(); });
+      on('#d-co', () => { sheetOpen = 'codriver'; render(); });
       const sc = root.querySelector('.strip-scroll');
-      const nowX = (a.nowSlot + (a.wn.min % SLOT_MIN) / SLOT_MIN) * px;
-      // Keep the time now about four-fifths of the way across, unless the driver is looking back.
+      const nowX = (a.nowSlot + 1) * px;
       sc.scrollLeft = follow || scrollX == null ? nowX - stripW * 0.8 : scrollX;
       const toDay = (d) => {
         follow = false;
@@ -864,10 +1479,9 @@
         sc.scrollLeft = (d * SPD + SPD / 2) * px - stripW / 2;
         render(true);
       };
-      root.querySelector('#d-prev').addEventListener('click', () => toDay(view - 1));
-      root.querySelector('#d-next').addEventListener('click', () => toDay(view + 1));
-      const nowBtn = root.querySelector('#d-now');
-      if (nowBtn) nowBtn.addEventListener('click', () => { follow = true; render(true); });
+      on('#d-prev', () => toDay(view - 1));
+      on('#d-next', () => toDay(view + 1));
+      on('#d-now', () => { follow = true; render(true); });
       const touched = () => {
         touchedAt = nowMs();
         if (follow) {
@@ -886,7 +1500,6 @@
       };
       sc.addEventListener('touchstart', touched, { passive: true });
       sc.addEventListener('wheel', touched, { passive: true });
-      // With a mouse, press and drag to move the sheet, as with a finger.
       let drag = null;
       sc.addEventListener('pointerdown', (e) => {
         touched();
@@ -895,13 +1508,10 @@
         sc.setPointerCapture(e.pointerId);
         sc.classList.add('dragging');
       });
-      sc.addEventListener('pointermove', (e) => {
-        if (drag) sc.scrollLeft = drag.left - (e.clientX - drag.x);
-      });
+      sc.addEventListener('pointermove', (e) => { if (drag) sc.scrollLeft = drag.left - (e.clientX - drag.x); });
       const endDrag = () => { drag = null; sc.classList.remove('dragging'); };
       sc.addEventListener('pointerup', endDrag);
       sc.addEventListener('pointercancel', endDrag);
-      // The day in the middle of the strip is the one the title and changes table show.
       let settle = 0;
       sc.addEventListener('scroll', () => {
         clearTimeout(settle);
@@ -909,24 +1519,25 @@
           if (follow) return;
           const mid = Math.floor((sc.scrollLeft + stripW / 2) / px / SPD);
           const d = Math.max(0, Math.min(TODAY, mid));
-          if (d !== view) {
-            view = d;
-            render(true);
-          }
+          if (d !== view) { view = d; render(true); }
         }, 150);
       });
-      root.querySelector('#d-reset').addEventListener('click', () => { setClock(0); fired.clear(); hideAlarm(); saveMe(null); });
-      const undo = root.querySelector('#d-undo');
-      if (undo) undo.addEventListener('click', () => { me.events.pop(); saveMe(me); });
-      checkAlarms();
+      on('#d-reset', () => { setClock(0); fired.clear(); hideAlarm(); saveMe(null); });
+    }
+
+    // The Compliance View, for an authorised officer (EWD Standards s 16, Part 4). It covers the app
+    // until the driver signs back out of it with their PIN.
+    function openCV() {
+      const me = loadMe();
+      if (!me || !window.FleetCV) return;
+      hideAlarm();
+      const co = coConfirmed(me) ? linkPartner(sampleDrivers(nowMs()), me).find((d) => d.id === me.coDriver.id) : null;
+      window.FleetCV.open({ host: opts.host || document.body, inHost: !!opts.host, me, co, onExit: () => render() });
     }
 
     // ---- Two taps to change, and no REST while moving ----
 
-    // Whether the driver was on rest when the vehicle started moving: a two-up co-driver who went
-    // into the berth while it was stopped. They can come out (Work) and go back (Rest) while it's
-    // still moving. Anyone else needs the vehicle stopped to start rest.
-    let movingFromRest = null; // null while stopped
+    let movingFromRest = null;
     function trackMove() {
       const mv = avgSpeed() > REST_LOCK_KMH;
       if (!mv) movingFromRest = null;
@@ -934,17 +1545,16 @@
       return mv;
     }
     const berthReturn = () => !!(movingFromRest && lastA && RULESETS[lastA.d.ruleset].twoUp);
-
     function restLocked(act) {
       return act === 'R' && trackMove() && !berthReturn();
     }
 
     function bigButton(act, label, cls, a) {
-      const on = a.state === act;
-      const locked = restLocked(act) && !on;
+      const on2 = a.state === act;
+      const locked = restLocked(act) && !on2;
       const arm = armed && armed.act === act && armed.until > Date.now();
-      const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : act === 'R' && !on && trackMove() && berthReturn() ? 'Back to the berth' : '';
-      return `<button type="button" class="big ${cls}${on ? ' on' : ''}${arm ? ' armed' : ''}" data-act="${act}"${locked ? ' disabled' : ''}${on ? ' aria-pressed="true"' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`;
+      const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : act === 'R' && !on2 && trackMove() && berthReturn() ? 'Back to the berth' : '';
+      return `<button type="button" class="big ${cls}${on2 ? ' on' : ''}${arm ? ' armed' : ''}" data-act="${act}"${locked ? ' disabled' : ''}${on2 ? ' aria-pressed="true"' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`;
     }
 
     function tap(act, a) {
@@ -953,6 +1563,15 @@
       if (armed && armed.act === act && armed.until > Date.now()) {
         armed = null;
         clearTimeout(armTimer);
+        const me = loadMe();
+        // Entries more than 24 hours old have to be confirmed before a new period starts.
+        if (overdue(me)) {
+          confirmWhy = `Your entries from more than 24 hours ago need confirming before you start ${act === 'W' ? 'work' : 'rest'}.`;
+          afterConfirm = () => change(act);
+          sheetOpen = 'confirm';
+          render();
+          return;
+        }
         if (act === 'R') hideAlarm();
         change(act);
         return;
@@ -963,22 +1582,17 @@
       render(true);
     }
 
-    // ---- Rest alarms ----
+    // ---- Alarms ----
 
-    function showAlarm(minutes, colour) {
+    function showAlarm(big, colour, small = 'Tap to stop the alarm', onStop) {
       hideAlarm();
       const host = opts.host || document.body;
       alarmEl = document.createElement('div');
       alarmEl.className = `alarm alarm-${colour}${opts.host ? ' in-host' : ''}`;
       alarmEl.setAttribute('role', 'alertdialog');
       alarmEl.setAttribute('aria-live', 'assertive');
-      alarmEl.innerHTML = `<button type="button" class="alarm-msg"><span class="alarm-big">${minutes} minute${minutes === 1 ? '' : 's'} until next rest</span><span class="alarm-small">Tap to stop the alarm</span></button>`;
-      alarmEl.addEventListener('click', () => {
-        hideAlarm();
-        // The manager's console shows that the driver has seen it.
-        const me = loadMe();
-        if (me && lastA && lastA.stretch.stopEpoch) saveMe({ ...me, alarmSeen: { stop: lastA.stretch.stopEpoch, minutes, t: nowMs() } });
-      });
+      alarmEl.innerHTML = `<button type="button" class="alarm-msg"><span class="alarm-big">${esc(big)}</span><span class="alarm-small">${esc(small)}</span></button>`;
+      alarmEl.addEventListener('click', () => { hideAlarm(); if (onStop) onStop(); });
       host.append(alarmEl);
       alarmEl.querySelector('button').focus({ preventScroll: true });
       const urgent = colour === 'red';
@@ -995,22 +1609,33 @@
       if (navigator.vibrate) navigator.vibrate(0);
     }
 
-    // Give the alarm for the most urgent step passed, once per step, while the driver is on work.
+    // The alarm for the most urgent step passed, once per step, while the driver is on work; and
+    // once when a potential breach happens (EWD Standards s 13(5)(d), s 15(1)(a)).
     function checkAlarms() {
       const a = lastA;
-      if (!a || a.state !== 'W' || !a.stretch.stopEpoch) { hideAlarm(); return; }
+      if (!a || a.state !== 'W' || !a.stretch.stopEpoch || document.querySelector('.cv')) { if (!a || a.state !== 'W') hideAlarm(); return; }
       const left = (a.stretch.stopEpoch - nowMs()) / 60000;
-      if (left <= 0) return;
+      if (left <= 0 || a.stretch.over) {
+        const key = `over:${a.stretch.stopEpoch}`;
+        if (fired.has(key)) return;
+        fired.add(key);
+        showAlarm('Over a limit: rest now', 'red', 'Tap to stop the alarm. This is a potential breach.');
+        return;
+      }
       const passed = ALARMS.filter(([m]) => left <= m);
       if (!passed.length) return;
       const [m, colour] = passed[passed.length - 1];
       const key = `${a.stretch.stopEpoch}:${m}`;
       if (fired.has(key)) return;
       passed.forEach(([x]) => fired.add(`${a.stretch.stopEpoch}:${x}`));
-      showAlarm(Math.max(1, Math.ceil(left)), colour);
+      const mins = Math.max(1, Math.ceil(left));
+      const stop = a.stretch.stopEpoch;
+      showAlarm(`${mins} minute${mins === 1 ? '' : 's'} until next rest`, colour, 'Tap to stop the alarm', () => {
+        const me = loadMe();
+        if (me) saveMe({ ...me, alarmSeen: { stop, minutes: mins, t: nowMs() } }, { touch: false });
+      });
     }
 
-    // Mock-up only: move the clock to just past the next alarm step.
     function skipToAlarm() {
       unlockAudio();
       const a = lastA;
@@ -1019,68 +1644,141 @@
       const step = ALARMS.find(([m]) => left > m * 60000);
       if (!step) return;
       setClock(clockOffset + left - step[0] * 60000 + 2000);
-      window.dispatchEvent(new Event('fleet-change')); // both apps redraw at the new time
+      window.dispatchEvent(new Event('fleet-change'));
     }
 
+    // A work or rest change, made now, where the GPS says the vehicle is (simulated: after a stretch
+    // of work the driver has reached the next stop), with the odometer from the vehicle.
     function change(type) {
       const me = loadMe();
       const last = me.events[me.events.length - 1];
       if (last && last.type === type) return;
       const route = ROUTES[me.route] || ROUTES.bruce;
-      let place = last ? last.place : route[0];
-      // Simulated GPS: after a stretch of work the driver has reached the next stop.
+      let place = last && last.place && last.place[2] != null ? last.place : route[0];
       if (last && last.type === 'W') place = nextStop(me.events, me.route);
+      const odo = last && last.odo != null ? Math.round(last.odo + (last.type === 'W' ? roadKm(last.place, place) : 0)) : 412000;
+      if (!gpsOn) place = ['', '', null, null];
       const co = RULESETS[me.ruleset].twoUp && coConfirmed(me) ? me.coDriver.name : undefined;
-      me.events.push({ t: nowMs(), type, place, rego: me.rego, co });
+      me.events.push({ id: newId(), t: nowMs(), type, place, odo, rego: me.rego, co, created: nowMs(), origin: 'EWD' });
       saveMe(me);
     }
 
     function bindForm(me) {
       const form = root.querySelector('#drv-form');
-      const cancel = root.querySelector('#f-cancel');
-      if (cancel) cancel.addEventListener('click', () => { sheetOpen = null; render(); });
+      on('#f-cancel', close);
+      on('#f-privacy', () => {
+        const box = document.createElement('div');
+        box.innerHTML = privacySheet();
+        box.querySelector('#f-cancel').addEventListener('click', () => box.remove());
+        box.className = 'privacy-pop';
+        root.querySelector('.drv').prepend(box);
+      });
       const opt = root.querySelector('#f-option');
       const coWrap = root.querySelector('#f-co-wrap');
-      if (opt && coWrap) opt.addEventListener('change', () => { coWrap.hidden = !RULESETS[opt.value].twoUp; });
+      const accWrap = root.querySelector('#f-acc-wrap');
+      if (opt) opt.addEventListener('change', () => {
+        if (coWrap) coWrap.hidden = !RULESETS[opt.value].twoUp;
+        if (accWrap) accWrap.hidden = optionKind(opt.value) === 'Standard';
+      });
+      const wwd = root.querySelector('#f-wwd');
+      if (wwd) wwd.addEventListener('change', () => { root.querySelector('#f-wwd-wrap').hidden = !wwd.checked; });
+      const showUdi = () => {
+        const u = udi({ licence: { no: val('#f-lic'), state: val('#f-lic-state') }, dob: val('#f-dob') });
+        const el = root.querySelector('#f-udi');
+        if (el) el.innerHTML = u ? `Unique driver identifier: <b>${esc(u)}</b>` : 'Your unique driver identifier shows here.';
+      };
+      ['#f-lic', '#f-lic-state', '#f-dob'].forEach((s) => { const el = root.querySelector(s); if (el) el.addEventListener('input', showUdi); });
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        const v = (id) => { const x = root.querySelector(id); return x ? x.value.trim() : null; };
+        const msg = (t) => { root.querySelector('#f-msg').textContent = t; };
+        const has = (id) => !!root.querySelector(id);
+        const mode = has('#f-name') ? (me && complete(me) ? 'settings' : 'first') : 'vehicle';
+        if (mode !== 'vehicle') {
+          if (!val('#f-name')) return msg('Enter your name as it is on your licence.');
+          if (val('#f-lic').replace(/[^A-Za-z0-9]/g, '').length < 5) return msg('Enter your driver licence number.');
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(val('#f-dob'))) return msg('Enter your date of birth.');
+          if (!val('#f-base')) return msg('Enter your driver base.');
+          if (!val('#f-recloc')) return msg('Enter your record location.');
+          const pin = val('#f-pin');
+          if ((pin || !(me && me.pin)) && !/^\d{4,6}$/.test(pin)) return msg('Choose a PIN of 4 to 6 digits.');
+          if (pin && pin !== val('#f-pin2')) return msg('The two PINs are not the same.');
+          if (has('#f-consent') && !root.querySelector('#f-consent').checked) return msg('Your agreement is needed to use the diary.');
+        }
+        if (!val('#f-rego')) return msg('Enter the vehicle registration.');
         const next = me ? { ...me } : { id: 'me', route: 'bruce', events: [] };
-        if (v('#f-name') != null) next.name = v('#f-name');
-        if (v('#f-phone') != null) next.phone = v('#f-phone').replace(/[^\d +()-]/g, '');
-        next.rego = v('#f-rego').toUpperCase().replace(/\s+/g, '');
-        if (v('#f-option') != null && me) {
-          const o = withOption(me, v('#f-option'), nowMs());
-          next.ruleset = o.ruleset;
-          next.optionLog = o.optionLog;
+        const t = nowMs();
+        const changed = (k, v, text) => {
+          if (me && me[k] && me[k] !== v) note(next, text);
+        };
+        const rego = val('#f-rego').toUpperCase().replace(/\s+/g, '');
+        if (me && me.rego && me.rego !== rego) note(next, `Vehicle changed to ${rego}`);
+        next.rego = rego;
+        if (mode !== 'vehicle') {
+          next.name = val('#f-name');
+          next.phone = val('#f-phone').replace(/[^\d +()-]/g, '');
+          const lic = { no: val('#f-lic').toUpperCase(), state: val('#f-lic-state') };
+          if (me && me.licence && (me.licence.no !== lic.no || me.licence.state !== lic.state)) note(next, 'Driver licence details changed');
+          next.licence = lic;
+          next.dob = val('#f-dob');
+          if (val('#f-pin')) next.pin = pinHash(val('#f-pin'));
+          changed('base', val('#f-base'), `Driver base changed to ${val('#f-base')}`);
+          next.base = val('#f-base');
+          changed('recordLocation', val('#f-recloc'), `Record location changed to ${val('#f-recloc')}`);
+          next.recordLocation = val('#f-recloc');
+          if (me) {
+            const o = withOption(me, val('#f-option'), t);
+            next.ruleset = o.ruleset;
+            next.optionLog = o.optionLog;
+          } else next.ruleset = val('#f-option');
+          const acc = optionKind(next.ruleset) === 'Standard' ? '' : val('#f-acc');
+          if (me && (me.accreditation || '') !== acc && acc) note(next, `Accreditation number changed to ${acc}`);
+          next.accreditation = acc;
+          if (me && me.zone && me.zone !== val('#f-zone')) note(next, `Base time zone changed to ${val('#f-zone')}`);
+          next.zone = val('#f-zone');
+          if (has('#f-consent')) next.consent = { at: t };
+          if (has('#f-wwd') && root.querySelector('#f-wwd').checked) {
+            note(next, `Changed from written work diary${val('#f-wwd-no') ? ` no. ${val('#f-wwd-no')}` : ''} to this electronic work diary`, t);
+          }
         }
-        else if (v('#f-option') != null) next.ruleset = v('#f-option');
-        if (v('#f-zone') != null) next.zone = v('#f-zone');
-        if (v('#f-option') != null) {
-          const id = RULESETS[next.ruleset].twoUp ? v('#f-co') : '';
-          const d = id && fleetDrivers(next).find((x) => x.id === id);
-          const same = d && me && me.coDriver && me.coDriver.id === d.id;
-          next.coDriver = d ? (same ? me.coDriver : { id: d.id, name: d.name, status: 'pending', at: nowMs() }) : null;
+        let newCo = null;
+        if (has('#f-co')) {
+          const id = RULESETS[next.ruleset].twoUp ? val('#f-co') : '';
+          const same = me && me.coDriver && me.coDriver.id === id;
+          if (!id) next.coDriver = null;
+          else if (!same) newCo = coDetails(next, id);
         }
-        if (!me && root.querySelector('#f-sample').checked) {
-          next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, nowMs(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
+        if (!me) {
+          if (has('#f-sample') && root.querySelector('#f-sample').checked) {
+            next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, t, { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
+            next.confirmedTo = epochAt(next.zone, wall(next.zone, t).day, 0);
+          }
+          next.signedIn = true;
+          next.signedInAt = t;
+          next.sync = { lastSent: 0 };
+        } else if (!me.signedIn && !complete(me)) {
+          next.signedIn = true;
         }
         sheetOpen = null;
         if (me) saveWithPair(me, next);
         else saveMe(next);
+        if (newCo) {
+          const saved = loadMe();
+          pendingCo = { co: newCo, apply: (m) => saveWithPair(m, { ...m, coDriver: { id: newCo.id, name: newCo.name, status: 'pending', at: nowMs() } }) };
+          sheetOpen = 'twoup';
+          render(saved);
+        }
       });
     }
 
     render();
     window.addEventListener('fleet-change', render);
     window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
-    setInterval(() => { if (!sheetOpen) render(); }, 30000);
+    setInterval(() => { if (!sheetOpen && !document.querySelector('.cv')) render(); }, 30000);
     setInterval(() => { if (!sheetOpen) checkAlarms(); }, 5000);
-    // A GPS reading each second. Redraw only when the lock changes; otherwise just update the readout.
     setInterval(() => {
       addReading(gpsReading());
       trackMove();
-      if (sheetOpen) return;
+      if (sheetOpen || !lastA) return;
       if ((avgSpeed() > REST_LOCK_KMH) !== movingShown) render(true);
       const g = root.querySelector('#d-gps');
       if (g) g.textContent = speedText();
@@ -1099,7 +1797,7 @@
     let beepTimer = 0;
     let settingsOpen = false;
     let page = 'drivers'; // 'drivers' | 'breaches' | 'soon'
-    let brRange = 7; // days of breaches shown: 1 (today), 7 or 15 (the whole record)
+    let brRange = 7; // days of breaches shown: 1 (today), 7 or 29 (the whole record)
 
     // Escalation: if the manager hasn't acknowledged a rest warning within `delay` minutes, the
     // supervisor gets a text. Simulated here; a real build sends it from the server through an
@@ -1244,11 +1942,171 @@
       return window.innerWidth > 760 ? w - 380 : w - 32;
     }
 
+    // Entries the record keeper made from a written work diary, for the sample drivers. (This
+    // device's driver keeps them in their own record, so they show in the Compliance View too.)
+    const HIST = 'fleet-mockup-historic';
+    function loadHist() {
+      try { return JSON.parse(localStorage.getItem(HIST) || '{}') || {}; } catch (e) { return {}; }
+    }
+    function saveHist(h) {
+      try { localStorage.setItem(HIST, JSON.stringify(h)); } catch (e) { /* kept for this visit */ }
+    }
+
     function drivers(now) {
       const me = loadMe();
-      const list = linkPartner(sampleDrivers(now), me);
-      if (me) list.unshift({ ...me, device: true });
+      const hist = loadHist();
+      const list = linkPartner(sampleDrivers(now), me)
+        .map((d) => (hist[d.id] ? { ...d, events: d.events.concat(hist[d.id]).sort((x, y) => x.t - y.t) } : d));
+      if (me) {
+        // The manager sees only what the phone has sent. With no signal, newer entries wait on the
+        // phone until it reconnects (EWD Standards s 19(3)).
+        const s = me.sync || {};
+        const got = s.offline ? me.events.filter((e) => (e.created || e.t) <= (s.lastSent || 0)) : me.events;
+        list.unshift({ ...me, events: got, held: me.events.length - got.length, device: true });
+      }
       return list;
+    }
+
+    // A form being filled in isn't redrawn by the regular refresh.
+    let rkOpen = ''; // '' | 'hist' | 'note'
+    const busy = () => !!rkOpen || settingsOpen;
+    const ago = (t) => {
+      const m = Math.max(0, Math.round((nowMs() - t) / 60000));
+      return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${hm(m)} ago` : `${Math.floor(m / 1440)} days ago`;
+    };
+    const hasAppEntry = (d, from, to) => d.events.some((e) => (e.origin || 'EWD') === 'EWD' && e.t >= from && e.t < to);
+
+    function download(name, bytes, type) {
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    // The record as a CSV file, for an authorised officer (EWD Standards s 36): every entry and
+    // annotation, with the same fields as the Compliance View's table.
+    function recordCsv(d) {
+      const q = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+      const hist = optionHistory(d);
+      const optAt = (t) => hist.filter((h) => h.t <= t).pop() || hist[0];
+      const rows = [['Unique driver identifier', 'Driver name', 'Licence', 'Activity', 'Time', 'Location', 'Latitude', 'Longitude', 'Odometer (km)', 'Vehicle registration', 'Co-driver', 'Work and rest option', 'Origin', 'Comments', 'Entry timestamp']];
+      const lic = d.licence ? `${d.licence.no} (${d.licence.state})` : '';
+      d.events.forEach((e) => rows.push([udi(d), d.name, lic, e.type === 'W' ? 'Work' : 'Rest', iso(d.zone, e.t), entryLoc(e),
+        e.place && e.place[2] != null ? e.place[2].toFixed(6) : '', e.place && e.place[3] != null ? e.place[3].toFixed(6) : '',
+        e.odo != null ? e.odo : '', e.rego || '', e.co || '', optionText(d, optAt(e.t).ruleset), e.origin || 'EWD', entryNotes(e).filter((n) => !/^(Historic|External):/.test(n)).join('; '), iso(d.zone, e.created || e.t)]));
+      (d.annotations || []).filter((n) => !n.driver || n.driver === d.id).forEach((n) => rows.push([udi(d), d.name, lic, 'Authorised officer annotation', iso(d.zone, n.at != null ? n.at : n.t), '', '', '', '', '', '', '', 'EWD', `${n.officer ? `${n.officer}: ` : ''}${n.text || ''}`, iso(d.zone, n.t)]));
+      return `${rows.map((r) => r.map(q).join(',')).join('\r\n')}\r\n`;
+    }
+
+    // What the record keeper sees and does with a driver's record: their details, when the phone
+    // last sent data, faults, exports for an authorised officer, entries from a written work diary,
+    // and a note to the driver about an error (the record keeper can't change the driver's entries).
+    let rkFor = '';
+    function recordKeeping(x) {
+      const d = x.d;
+      // A form closes when another driver or day is shown.
+      if (rkFor !== `${d.id}:${view}`) { rkFor = `${d.id}:${view}`; rkOpen = ''; }
+      const s = d.sync || {};
+      const dayFrom = epochAt(d.zone, x.day0 + view, 0);
+      const dayTo = epochAt(d.zone, x.day0 + view + 1, 0);
+      const lastApp = d.events.filter((e) => (e.origin || 'EWD') === 'EWD').pop();
+      const canHist = view < TODAY && !hasAppEntry(d, dayFrom, dayTo) && (!lastApp || dayTo <= lastApp.t);
+      const row = (k, v) => (v ? `<dt>${esc(k)}</dt><dd>${v}</dd>` : '');
+      const faults = (d.faults || []).slice().reverse();
+      const notes = (d.mgrNotes || []).slice().reverse();
+      return `<section class="rk" aria-label="Record keeping">
+        <h3>Record keeping</h3>
+        <dl class="rk-dl">
+          ${row('Licence', d.licence ? `${esc(d.licence.no)} (${esc(d.licence.state)})` : '')}
+          ${row('Unique driver identifier', esc(udi(d)))}
+          ${row('Base and time zone', `${esc(d.base || '')} · ${esc(d.zone)} time`)}
+          ${row('Record location', esc(d.recordLocation || ''))}
+          ${row('Work and rest option', esc(optionText(d)))}
+          ${row('Last data received', s.lastSent ? `${esc(when(d.zone, s.lastSent))} (${esc(ago(s.lastSent))})${d.held ? ` · <b class="warn">The phone has no signal: ${d.held} newer entr${d.held === 1 ? 'y is' : 'ies are'} waiting on it</b>` : ''}` : 'Nothing yet')}
+          ${row('Confirmed by the driver up to', d.confirmedTo ? esc(when(d.zone, d.confirmedTo)) : 'Not confirmed yet')}
+        </dl>
+        ${faults.length ? `<div class="rk-faults"><h4>Faults reported by the app or the driver</h4><ul>${faults.map((f) => `<li><small>${esc(when(d.zone, f.t))}${f.reported ? ' · reported by the driver' : ' · found by the app'}</small> ${esc(f.text)}</li>`).join('')}</ul>
+          <p class="sub">If the phone has malfunctioned, or been lost or stolen, the driver tells you within 2 business days, and you tell the NHVR within 2 business days. Meanwhile the driver keeps supplementary records or a written work diary.</p></div>` : ''}
+        <div class="rk-btns">
+          <button type="button" class="ghost" id="rk-pdf">Report for an authorised officer (PDF)</button>
+          <button type="button" class="ghost" id="rk-csv">Entries and annotations (CSV)</button>
+        </div>
+        <p class="sub">Exports cover the last 28 days held in this mock-up. A real build keeps each driver's record on the server for 3 years and exports any part of it.</p>
+        ${canHist ? (rkOpen === 'hist' ? `<form class="rk-form" id="rk-hist">
+            <h4>Add an entry from a written work diary · ${esc(dayName(x.day0 + view))}</h4>
+            <p class="sub">For days the driver used a written work diary. It shows as "Historic" everywhere. You can't make or change other entries.</p>
+            <div class="rk-grid">
+              <label>Change<select id="h-type"><option value="W">Start work</option><option value="R">Start rest</option></select></label>
+              <label>Time (${esc(d.zone)})<input id="h-time" type="time" required></label>
+              <label>Location<input id="h-loc" required maxlength="60"></label>
+              <label>Odometer (km)<input id="h-odo" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Vehicle<input id="h-rego" maxlength="10" value="${esc(d.rego || '')}"></label>
+              <label>Written diary page<input id="h-ref" maxlength="40" placeholder="e.g. book 12, page 34"></label>
+            </div>
+            <p class="form-msg" role="alert"></p>
+            <div class="rk-btns"><button type="submit" class="primary">Add entry</button><button type="button" class="ghost" id="rk-cancel">Done</button></div>
+          </form>` : '<button type="button" class="link" id="rk-hist-open">Add entries from a written work diary for this day</button>') : ''}
+        ${d.device ? (rkOpen === 'note' ? `<form class="rk-form" id="rk-note">
+            <h4>Tell ${esc(firstName(d))} about an error in their record</h4>
+            <label>Message<textarea id="rk-note-text" required maxlength="300" rows="3" placeholder="e.g. Your rest at 14:05 Tuesday looks like it should be work. Please correct it with a comment."></textarea></label>
+            <div class="rk-btns"><button type="submit" class="primary">Send</button><button type="button" class="ghost" id="rk-cancel">Cancel</button></div>
+          </form>` : `<button type="button" class="link" id="rk-note-open">Tell ${esc(firstName(d))} about an error in their record</button>`) : ''}
+        ${notes.length ? `<ul class="rk-notes">${notes.map((n) => `<li><small>${esc(when(d.zone, n.t))} · ${n.seen ? `seen ${esc(when(d.zone, n.seen))}` : 'not seen yet'}</small> ${esc(n.text)}</li>`).join('')}</ul>` : ''}
+      </section>`;
+    }
+
+    function bindRecordKeeping(x) {
+      const d = x.d;
+      const on = (sel, fn, ev = 'click') => { const el = root.querySelector(sel); if (el) el.addEventListener(ev, fn); };
+      on('#rk-pdf', () => {
+        const made = window.FleetCV.makeReport(d, x, { title: 'Electronic Work Diary - Record Keeper Export', note: 'Exported by the record keeper for an authorised officer.' });
+        download(made.file.replace(/\.zip$/, '.pdf'), made.pdf, 'application/pdf');
+      });
+      on('#rk-csv', () => {
+        const stamp = iso(d.zone, nowMs()).slice(0, 16).replace(/[-:T]/g, '');
+        download(`${(udi(d) || d.id).replace(/[^A-Za-z0-9-]/g, '')}-${stamp}.csv`, recordCsv(d), 'text/csv');
+      });
+      on('#rk-hist-open', () => { rkOpen = 'hist'; render(); });
+      on('#rk-note-open', () => { rkOpen = 'note'; render(); });
+      on('#rk-cancel', () => { rkOpen = ''; render(); });
+      on('#rk-note', (e) => {
+        e.preventDefault();
+        const text = root.querySelector('#rk-note-text').value.trim();
+        const me = loadMe();
+        if (!text || !me) return;
+        me.mgrNotes = [...(me.mgrNotes || []), { t: nowMs(), text, from: 'Your record keeper' }];
+        rkOpen = '';
+        saveMe(me, { touch: false });
+      }, 'submit');
+      on('#rk-hist', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const msg = (t) => { f.querySelector('.form-msg').textContent = t; };
+        const [hh, mm] = root.querySelector('#h-time').value.split(':').map(Number);
+        const t = epochAt(d.zone, x.day0 + view, hh * 60 + mm);
+        if (d.events.some((v) => Math.abs(v.t - t) < 60000)) return msg('There is already an entry at that time.');
+        const odoV = root.querySelector('#h-odo').value;
+        const ref = root.querySelector('#h-ref').value.trim();
+        const ev = { id: newId(), t, type: root.querySelector('#h-type').value, place: null, loc: root.querySelector('#h-loc').value.trim(),
+          odo: odoV === '' ? null : Math.round(+odoV), rego: root.querySelector('#h-rego').value.trim().toUpperCase(),
+          created: nowMs(), origin: 'Historic', comment: ref ? `Written work diary ${ref}` : '' };
+        if (d.device) {
+          const me = loadMe();
+          me.events = [...me.events, ev].sort((p, q) => p.t - q.t);
+          saveMe(me);
+        } else {
+          const h = loadHist();
+          h[d.id] = [...(h[d.id] || []), ev];
+          saveHist(h);
+        }
+        render();
+        const again = root.querySelector('#h-time');
+        if (again) again.focus();
+      }, 'submit');
     }
 
     const firstName = (d) => d.name.split(' ')[0];
@@ -1267,10 +2125,10 @@
       const count = (sev) => rows.filter((r) => (r.b.severity || 'other') === sev).length;
       const sevs = ['critical', 'severe', 'substantial', 'minor', 'other'].filter((v) => count(v));
       const byDriver = list.map(({ d }) => ({ d, n: rows.filter((r) => r.d.id === d.id).length })).filter((x) => x.n).sort((p, q) => q.n - p.n);
-      const rangeName = { 1: 'today', 7: 'in the last 7 days', 15: 'in the last 14 days and today' }[brRange];
+      const rangeName = { 1: 'today', 7: 'in the last 7 days', 29: 'in the last 28 days and today' }[brRange];
       return `<section class="mgr-page">
         <header class="page-head"><div><h2>Breaches</h2><p class="sub">All drivers, ${rangeName}. Times are in each driver's base time zone.</p></div>
-          <div class="seg" role="group" aria-label="Period">${[[1, 'Today'], [7, '7 days'], [15, '14 days']].map(([v, t]) => `<button type="button" data-range="${v}" aria-pressed="${brRange === v}">${t}</button>`).join('')}</div></header>
+          <div class="seg" role="group" aria-label="Period">${[[1, 'Today'], [7, '7 days'], [29, '28 days']].map(([v, t]) => `<button type="button" data-range="${v}" aria-pressed="${brRange === v}">${t}</button>`).join('')}</div></header>
         <div class="br-summary">
           <p class="br-total"><b>${rows.length}</b> breach${rows.length === 1 ? '' : 'es'} ${rangeName}</p>
           ${sevs.map((v) => `<span class="sev sev-${v}">${count(v)} ${v === 'other' ? 'other' : v}</span>`).join('')}
@@ -1404,6 +2262,7 @@
           ${sheet(a, view)}
           ${breachesOn(a, view).length ? `<ul class="breaches">${breachesOn(a, view).map((b) => `<li>${esc(b.message)}</li>`).join('')}</ul>` : ''}
           ${changes(a, view)}
+          ${recordKeeping(a)}
         </section></div></div>`;
       bindCommon(list);
       root.querySelectorAll('.drv-item').forEach((b) => b.addEventListener('click', () => {
@@ -1424,6 +2283,7 @@
       root.querySelector('#m-back').addEventListener('click', () => { root.dataset.detail = ''; render(); });
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
+      bindRecordKeeping(a);
       checkAlarms();
     }
 
@@ -1440,15 +2300,27 @@
     }
 
     render();
-    window.addEventListener('fleet-change', render);
-    window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
+    // Redraw when the record changes, unless a form is being filled in; then once it's closed.
+    let stale = false;
+    const refresh = () => { if (busy()) stale = true; else { stale = false; render(); } };
+    window.addEventListener('fleet-change', () => { if (rkOpen === 'note') rkOpen = ''; refresh(); });
+    window.addEventListener('storage', (e) => { if (e.key === STORE) refresh(); });
     let resizing = 0;
-    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(render, 200); });
-    setInterval(() => { if (!settingsOpen) render(); }, 30000);
+    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(refresh, 200); });
+    setInterval(refresh, 30000);
+    setInterval(() => { if (stale && !busy()) refresh(); }, 1000);
     setInterval(checkAlarms, 5000);
     // Keep the countdown to the supervisor's text current while the alarm shows.
     setInterval(() => { if (alarmEl) fillAlarm(); }, 1000);
   }
 
-  window.Fleet = { mountDriver, mountManager, analyse, sampleDrivers };
+  window.Fleet = {
+    mountDriver, mountManager, analyse, sampleDrivers,
+    // For the Compliance View and report (compliance.js).
+    lib: {
+      esc, wall, epochAt, iso, when, dayName, dayDate, hm, analyse, RULESETS, SPD, TODAY, SLOT_MIN, ZONES,
+      optionKind, optionText, optionHistory, udi, entryLoc, entryNotes, hasComment, shownToOfficer,
+      loadMe, saveMe, nowMs, pinHash,
+    },
+  };
 })();
