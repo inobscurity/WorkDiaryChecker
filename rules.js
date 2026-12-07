@@ -334,7 +334,129 @@
     return merged;
   }
 
+  // Checks the record. With `opts.segments` ([{ from, to, rulesetId }], one per run of sheets on
+  // the same work option) the sheets can be on different work options; see checkMixed.
   function check(slots, rulesetId, opts = {}) {
+    const segments = (opts.segments || []).filter((g) => g.to > g.from && g.from < slots.length);
+    if (segments.length > 1 && segments.some((g) => g.rulesetId !== segments[0].rulesetId)) {
+      return checkMixed(slots, rulesetId, segments, opts);
+    }
+    const id = segments.length ? segments[0].rulesetId : rulesetId;
+    const result = checkOne(slots, id, opts);
+    result.breaches.forEach((b) => { b.rulesetId = id; });
+    return result;
+  }
+
+  // A reset rest break is at least 48 continuous hours rest (Heavy Vehicle National Law s 263(5)).
+  const RESET_REST = H(48);
+  const OPTION_NAMES = { standard: 'Standard Hours', alternative: 'BFM (alternative compliance hours)' };
+  // Solo, two-up and bus tables are all one work and rest hours option: standard hours (HVNL
+  // s 243). BFM, under an accreditation still in force, is alternative compliance hours.
+  const optionOf = (ruleset) => (ruleset.alternative ? 'alternative' : 'standard');
+
+  // Sheets on different work options. Following Heavy Vehicle National Law ss 262 and 263:
+  // - Each sheet is checked against the limits of its own work option, counting the work and
+  //   rest before it (so time worked under the earlier option counts towards the new limits). A
+  //   breach belongs to the option in force where it happens (its first red block).
+  // - Moving between solo, two-up and bus tables isn't a change of work option, so it needs no
+  //   reset rest break; the table for how the driver is working applies from then on.
+  // - Changing from standard hours to another option needs either a reset rest break first, or
+  //   compliance with all the new option's limits counting the time before the change.
+  // - Changing from alternative compliance hours (BFM) needs a reset rest break before driving.
+  // - After a reset rest break the new option's periods are counted forward from its end.
+  function checkMixed(slots, rulesetId, segments, opts) {
+    const n = slots.length;
+    const fmtTime = opts.fmtTime || defaultTime;
+    const work = slots.map((v) => v === 'W');
+    const result = { ruleset: RULESETS[rulesetId], breaches: [], notes: [], unchecked: [], longNight: new Set(), knownEnd: 0, changes: [] };
+    for (let i = n - 1; i >= 0; i--) {
+      if (slots[i] != null) {
+        result.knownEnd = i + 1;
+        break;
+      }
+    }
+    const runs = new Map();
+    const runFrom = (id, base) => {
+      const key = `${id}@${base}`;
+      if (!runs.has(key)) {
+        const sub = { ...opts, segments: null, fmtTime: (i) => fmtTime(i + base) };
+        if (base > 0) {
+          delete sub.prior;
+          delete sub.history;
+          delete sub.priorStart;
+          delete sub.priorThrough;
+        }
+        const r = checkOne(base ? slots.slice(base) : slots, id, sub);
+        const shift = (i) => i + base;
+        runs.set(key, {
+          breaches: r.breaches.map((b) => ({ ...b, start: shift(b.start), end: shift(b.end), slots: b.slots.map(shift) })),
+          // Notes about records before the sheets don't apply after a reset rest break.
+          notes: base > 0 ? [] : r.notes,
+          unchecked: base > 0 ? [] : r.unchecked,
+          longNight: [...r.longNight].map(shift),
+        });
+      }
+      return runs.get(key);
+    };
+    const firstAt = (b) => (b.slots.length ? Math.min(...b.slots) : opts.priorStart || 0);
+    const notes = new Set();
+    let base = 0;
+    segments.forEach((seg, k) => {
+      const rs = RULESETS[seg.rulesetId];
+      const prev = k > 0 ? segments[k - 1] : null;
+      if (prev && prev.rulesetId !== seg.rulesetId) {
+        const before = RULESETS[prev.rulesetId];
+        const from = optionOf(before);
+        const to = optionOf(rs);
+        let w = seg.from;
+        while (w < n && !work[w]) w++;
+        if (from === to) {
+          notes.add(`${before.name} to ${rs.name} from ${fmtTime(seg.from)}: solo, two-up and bus are all ${OPTION_NAMES[from]}, so this isn't a change of work option and no reset rest break is needed. The ${rs.name.replace(/^.*— /, '')} limits apply from then on, counting your work and rest before it.`);
+        } else if (w < n) {
+          let restStart = w;
+          while (restStart > 0 && !work[restStart - 1]) restStart--;
+          const rest = w - restStart;
+          const reset = rest >= RESET_REST;
+          const change = { at: seg.from, firstWork: w, from: prev.rulesetId, to: seg.rulesetId, rest, reset };
+          result.changes.push(change);
+          if (reset) {
+            base = w;
+            notes.add(`Changed from ${OPTION_NAMES[from]} to ${OPTION_NAMES[to]} on ${fmtTime(seg.from)} after a reset rest break of ${formatDuration(rest)} (at least 48 continuous hours, HVNL s 263). The ${rs.name} periods are counted from the end of that rest, ${fmtTime(w)}.`);
+          } else if (from === 'standard') {
+            notes.add(`Changed from Standard Hours to ${OPTION_NAMES[to]} on ${fmtTime(seg.from)} without a reset rest break of 48 continuous hours (the rest before driving was ${formatDuration(rest)}). That is allowed only if you meet all the ${rs.name} limits counting your work under Standard Hours (HVNL s 263(1)(a)), so they are checked that way.`);
+          } else {
+            let end = w;
+            while (end < n && work[end]) end++;
+            const flagged = [];
+            for (let i = w; i < end; i++) flagged.push(i);
+            result.breaches.push({
+              kind: 'change', ruleId: 'option-change', ruleLabel: 'Changing work option', rulesetId: seg.rulesetId,
+              start: restStart, end: w, amount: RESET_REST - rest, slots: flagged, severity: null, change: true,
+              message: `Changed from ${before.name} to ${rs.name} and drove at ${fmtTime(w)} without a reset rest break of 48 continuous hours first — the rest before driving was ${formatDuration(rest)} (${formatDuration(RESET_REST - rest)} short). After BFM (alternative compliance hours) a reset rest break is needed before driving under another option (HVNL s 263(1)(b), maximum penalty $4000).`,
+            });
+          }
+        }
+      }
+      const run = runFrom(seg.rulesetId, base);
+      for (const b of run.breaches) {
+        const at = firstAt(b);
+        if (at >= seg.from && (at < seg.to || (k === segments.length - 1 && at >= seg.to))) result.breaches.push({ ...b, rulesetId: seg.rulesetId });
+      }
+      for (const i of run.longNight) if (i >= seg.from && i < seg.to) result.longNight.add(i);
+      for (const note of run.notes) notes.add(`${rs.name} — ${note}`);
+      for (const label of run.unchecked) if (!result.unchecked.includes(label)) result.unchecked.push(label);
+    });
+    const ids = new Set(segments.map((g) => g.rulesetId));
+    if (ids.has('standard-solo') && ids.has('standard-bus')) {
+      notes.add('A solo bus driver can work to Table 1 (solo) or Table 2 (bus) of Schedule 1, but not both (Regulation s 5(1)(b)). If you drove a bus on all of these sheets, use the same option on each.');
+    }
+    result.notes = [...notes];
+    const at = (b) => (b.slots.length ? b.slots[0] : -1);
+    result.breaches.sort((a, b) => at(a) - at(b));
+    return result;
+  }
+
+  function checkOne(slots, rulesetId, opts = {}) {
     const ruleset = RULESETS[rulesetId];
     if (!ruleset) throw new Error(`Unknown work option: ${rulesetId}`);
     const fmtTime = opts.fmtTime || defaultTime;
@@ -362,7 +484,7 @@
       if (forRequirement) return statRuns;
       return rule.relevantRest > 1 || rule.relevantNight ? statRuns : restRuns;
     }
-    const result = { ruleset, breaches: [], notes: [], longNight: new Set(), knownEnd };
+    const result = { ruleset, breaches: [], notes: [], unchecked: [], longNight: new Set(), knownEnd };
     if (!work.some(Boolean) && !Object.keys(prior).length && !Object.keys(history).length) return result;
 
     if (ruleset.rules.some((r) => r.maxLongNight != null)) {
@@ -554,9 +676,9 @@
 
       const needsFullPeriod = rule.restBlocks || rule.restInBlocks || rule.nightRests;
       if (rule.period && needsFullPeriod && rule.period > knownEnd && !historyUsed.has(rule.id)) {
-        result.notes.push(
-          `${label}: the rest requirement (${rule.restText}) needs ${formatPeriod(rule.period)} of records or your answers under "Rest before these sheets", so only the work limit is checked.`
-        );
+        // Without records or answers for before the sheets, that time is taken to have met the
+        // rules. The app mentions it once rather than listing every period.
+        result.unchecked.push(label);
       }
     }
 
@@ -718,6 +840,6 @@
 
   return {
     SLOT_MINUTES, SLOTS_PER_DAY, RULESETS, H,
-    check, plan, earliestStart, priorKey, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
+    check, plan, earliestStart, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
   };
 });

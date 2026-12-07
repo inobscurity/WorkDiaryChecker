@@ -14,6 +14,8 @@ A first working mock-up of two apps built on the Work Diary Checker's rules engi
   - the day sheet
   - the changes table
 
+Each driver's work option is kept with the time it changed, and the record is checked a stretch at a time against the option in force then, using the checker's per-sheet option checking (`check` with `segments`, the same as the test version). Changing option follows HVNL ss 262–263: solo, two-up and bus are all Standard Hours, so moving between them needs no reset rest, but leaving BFM needs a 48-hour reset rest break before driving. Option changes show as lines in the changes table. A solo driver who confirms a co-driver request moves to the matching two-up option (Standard or BFM), and back to their solo option when the pairing ends.
+
 All times are counted on the clock of the driver's base state, even when the driver is in another state (HVNL s 248).
 
 ## What the mock-up fakes

@@ -195,7 +195,15 @@
       const m = (((i % SPD) + SPD) % SPD) * SLOT_MIN;
       return `${dayName(day0 + Math.floor(i / SPD))} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     };
-    const result = E.check(slots, d.ruleset, { fmtTime });
+    // Each stretch of the record is checked against the work option in force then, including the
+    // rules for changing option (HVNL ss 262-263), using the checker's per-sheet option checking.
+    const hist = optionHistory(d);
+    const segments = hist.map((h, k) => ({
+      from: k ? Math.max(0, Math.min(N, slotOf(h.t))) : 0,
+      to: k + 1 < hist.length ? Math.max(0, Math.min(N, slotOf(hist[k + 1].t))) : N,
+      rulesetId: h.ruleset,
+    })).filter((g) => g.to > g.from);
+    const result = E.check(slots, d.ruleset, { fmtTime, segments });
     const last = ev[ev.length - 1];
     const state = last ? last.type : 'R';
     const work = slots.slice(0, nowSlot + 1).map((v) => v === 'W');
@@ -259,6 +267,22 @@
     const j = prev ? route.findIndex((p) => p[0] === prev.place[0]) : -1;
     const dir = j > k ? -1 : 1;
     return route[k + dir] || route[k - dir] || last.place;
+  }
+
+  // A driver's work options over time: [{ t, ruleset }], oldest first, the first from the start
+  // of the record. Older records have only the current option.
+  function optionHistory(d) {
+    const log = (d.optionLog || []).filter((h) => RULESETS[h.ruleset]);
+    if (!log.length) return [{ t: 0, ruleset: d.ruleset }];
+    return [{ t: 0, ruleset: log[0].from || d.ruleset }].concat(log.map((h) => ({ t: h.t, ruleset: h.ruleset })));
+  }
+  // Record a change of work option at time t.
+  function withOption(d, ruleset, t) {
+    if (!ruleset || ruleset === d.ruleset) return d;
+    const log = [...(d.optionLog || [])];
+    if (!log.length) log.push({ t, ruleset, from: d.ruleset });
+    else log.push({ t, ruleset });
+    return { ...d, ruleset, optionLog: log };
   }
 
   const breachesOn = (a, dayIdx) => a.result.breaches.filter((b) => Math.floor(b.slots[0] / SPD) === dayIdx);
@@ -375,7 +399,8 @@
     const dayStart = epochAt(a.d.zone, a.day0 + dayIdx, 0);
     const dayEnd = epochAt(a.d.zone, a.day0 + dayIdx + 1, 0);
     const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
-    const notes = (a.d.coLog || []).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
+    const optionNotes = (a.d.optionLog || []).map((h) => ({ t: h.t, text: `Work option changed to ${RULESETS[h.ruleset].name}` }));
+    const notes = (a.d.coLog || []).concat(optionNotes).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
     if (!rows.length && !notes.length) return '<p class="empty">No work or rest changes on this day.</p>';
     const all = rows.concat(notes).sort((x, y) => x.t - y.t);
     const label = { W: 'Start work', R: 'Start rest', B: 'Rest in berth' };
@@ -469,6 +494,11 @@
       if (!d) return;
       d.events = d.events.map((e) => (e.t >= n.start && e.t < n.t ? { ...e, co: me.name, rego: me.rego } : e));
       d.coLog = [...(d.coLog || []), { t: n.start, text: `Two-up with ${me.name} confirmed` }, { t: n.t, text: `Two-up with ${me.name} ended` }];
+      // A solo driver went to the matching two-up option for the pairing, and back after it.
+      if (!RULESETS[d.ruleset].twoUp && TWO_UP_OF[d.ruleset]) {
+        const solo = d.ruleset;
+        Object.assign(d, withOption(withOption(d, TWO_UP_OF[solo], n.start), solo, n.t));
+      }
     });
     if (!coConfirmed(me)) return list;
     const at = me.coDriver.at || 0;
@@ -484,6 +514,8 @@
     });
     d.coDriver = { id: 'me', name: me.name, status: 'confirmed', at };
     d.rego = me.rego;
+    // Confirming moves a solo co-driver to the matching two-up option.
+    if (!RULESETS[d.ruleset].twoUp) Object.assign(d, withOption(d, TWO_UP_OF[d.ruleset] || 'standard-two-up', at));
     d.events = d.events.map((e) => (e.t >= at ? { ...e, co: me.name, rego: me.rego } : e));
     d.coLog = [...(d.coLog || []), { t: at, text: `Two-up with ${me.name} confirmed` }];
     return list;
@@ -700,7 +732,7 @@
       on('#inv-yes', () => {
         const inv = me.coInvite;
         const ruleset = RULESETS[me.ruleset].twoUp ? me.ruleset : (TWO_UP_OF[me.ruleset] || 'standard-two-up');
-        saveWithPair(me, { ...me, ruleset, rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: nowMs() } });
+        saveWithPair(me, { ...withOption(me, ruleset, nowMs()), rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: nowMs() } });
       });
       on('#inv-no', () => saveMe({ ...me, coInvite: null }));
       root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { simSpeed = +b.dataset.speed; render(true); }));
@@ -710,6 +742,12 @@
         // Changes made in the skipped-ahead time haven't happened yet, so they go.
         me.events = me.events.filter((e) => e.t <= Date.now());
         me.coLog = (me.coLog || []).filter((n) => n.t <= Date.now());
+        if (me.optionLog) {
+          const first = optionHistory(me)[0].ruleset;
+          me.optionLog = me.optionLog.filter((h) => h.t <= Date.now());
+          if (me.optionLog.length && !me.optionLog[0].from) me.optionLog[0].from = first;
+          me.ruleset = me.optionLog.length ? me.optionLog[me.optionLog.length - 1].ruleset : first;
+        }
         if (me.coDriver && me.coDriver.at > Date.now()) me.coDriver = null;
         setClock(0);
         fired.clear();
@@ -921,7 +959,12 @@
         const next = me ? { ...me } : { id: 'me', route: 'bruce', events: [] };
         if (v('#f-name') != null) next.name = v('#f-name');
         next.rego = v('#f-rego').toUpperCase().replace(/\s+/g, '');
-        if (v('#f-option') != null) next.ruleset = v('#f-option');
+        if (v('#f-option') != null && me) {
+          const o = withOption(me, v('#f-option'), nowMs());
+          next.ruleset = o.ruleset;
+          next.optionLog = o.optionLog;
+        }
+        else if (v('#f-option') != null) next.ruleset = v('#f-option');
         if (v('#f-zone') != null) next.zone = v('#f-zone');
         if (v('#f-option') != null) {
           const id = RULESETS[next.ruleset].twoUp ? v('#f-co') : '';
