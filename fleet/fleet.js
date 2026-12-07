@@ -256,8 +256,15 @@
       // A few defect reports and a roadside compliance check, so the manager pages have some.
       const at = (h) => { const t = Math.round((now - h * 3600000) / 60000) * 60000; const e = d.events.filter((x) => x.t <= t).pop(); return { t, place: e ? e.place.slice(0, 4) : null, odo: e ? e.odo : null }; };
       const x = {};
+      // This morning's pre-start checks: Sam and Ana in the app, Priya found a defect, Lee does his
+      // on paper, and Jordan hasn't done one.
+      const start = d.events.filter((e) => e.type === 'W' && e.t > now - 11.5 * 3600000)[0];
+      const pst = start ? start.t - 10 * 60000 : now - 6 * 3600000;
+      const pw = at((now - pst) / 3600000);
+      if (['sam', 'ana', 'priya'].includes(d.id)) x.prestarts = [{ id: `ps-${d.id}`, t: pst, rego: d.rego, place: pw.place, odo: pw.odo, method: 'app', items: PRESTART_ITEMS.length, defects: d.id === 'priya' ? ['df-priya-1'] : [] }];
+      if (d.id === 'lee') x.prestarts = [{ id: 'ps-lee', t: pst, rego: d.rego, place: pw.place, method: 'other', always: true }];
       if (d.id === 'sam') { const w = at(26); x.defects = [{ id: 'df-sam-1', t: w.t, rego: d.rego, part: 'Mirrors, windscreen and wipers', severity: 'minor', text: "Stone chip in the windscreen, passenger side, out of the driver's line of sight.", place: w.place, odo: w.odo, status: 'open' }]; }
-      if (d.id === 'priya') { const w = at(5); x.defects = [{ id: 'df-priya-1', t: w.t, rego: d.rego, part: 'Tyres and wheels', severity: 'major', text: 'Inner rear tyre on the trailer losing pressure. Checked and topped up.', place: w.place, odo: w.odo, status: 'open' }]; }
+      if (d.id === 'priya') x.defects = [{ id: 'df-priya-1', t: pst, rego: d.rego, part: 'Wheels and tyres: Tyre tread, damage and pressure', severity: 'major', text: 'Inner rear tyre on the trailer losing pressure. Checked and topped up.', place: pw.place, odo: pw.odo, status: 'open', prestart: 'ps-priya', notes: [{ t: Math.min(pst + 3 * 3600000, now - 5 * 60000), by: 'Priya Shah', text: 'Down 10 psi again at Moree. Topped up.' }] }];
       if (d.id === 'ana') { const w = at(60); x.defects = [{ id: 'df-ana-1', t: w.t, rego: d.rego, part: 'Lights and indicators', severity: 'minor', text: 'Left marker light out.', place: w.place, odo: w.odo, status: 'fixed', fixedAt: w.t + 20 * 3600000, fixNote: 'Globe replaced at the depot' }]; }
       if (d.id === 'lee') { const w = at(74); x.cvChecks = [{ id: 'cv-lee-1', t: w.t, end: w.t + 18 * 60000, place: w.place, rego: d.rego }]; }
       return { ...d, ...x };
@@ -777,6 +784,44 @@
     major: 'Needs fixing soon: OK to drive with care',
     unsafe: "Unsafe: don't drive until it's fixed",
   };
+  // Notes added to a defect report afterwards, by the driver or the record keeper.
+  const defectNotes = (zone, x) => ((x.notes || []).length ? `<ul class="df-notes">${x.notes.map((n) => `<li><small>${esc(when(zone, n.t))} · ${esc(n.by)}</small> ${esc(n.text || '')}${n.photos ? ` <small>(${n.photos} photo${n.photos === 1 ? '' : 's'} added)</small>` : ''}</li>`).join('')}</ul>` : '');
+
+  // The pre-start (daily) check: the common heavy vehicle checks, grouped as a driver walks round.
+  const PRESTART = [
+    ['Cabin', ['Seatbelts', 'Horn', 'Mirrors', 'Windscreen', 'Wipers and washers', 'Gauges and warning lights', 'Steering free play', 'Fire extinguisher', 'First aid kit']],
+    ['Lights', ['Headlights (high and low beam)', 'Indicators and hazard lights', 'Brake lights', 'Clearance and marker lights', 'Reflectors']],
+    ['Brakes and air', ['Service brakes', 'Park brake', 'Air pressure builds and holds', 'No air leaks', 'Trailer brakes']],
+    ['Wheels and tyres', ['Tyre tread, damage and pressure', 'Wheel nuts tight, no rust trails', 'Rims and hubs']],
+    ['Engine', ['Engine oil level', 'Coolant level', 'No fuel, oil or coolant leaks', 'Belts and hoses', 'Exhaust']],
+    ['Coupling and trailer', ['Fifth wheel or turntable locked', 'Kingpin and jaws', 'Air and electrical lines', 'Safety chains', 'Landing legs up']],
+    ['Load', ['Load restraint (straps, chains, gates)', 'Doors and curtains secure', 'Load within mass and dimension limits']],
+    ['Body', ['Mudflaps', 'Body and chassis damage', 'Number plates clean and visible']],
+  ];
+  const PRESTART_ITEMS = PRESTART.flatMap(([g, items]) => items.map((it) => ({ key: `${g}|${it}`, group: g, item: it })));
+  const PRESTART_HOURS = 12; // asked again after this long, or on another vehicle
+  const MAX_PHOTOS = 3;
+  // Photos are made smaller on the phone before they're kept and sent.
+  function readPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 900 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k);
+        c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.6));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file is not a photo.')); };
+      img.src = url;
+    });
+  }
+  const photoStrip = (photos, removeAttr) => (photos && photos.length ? `<div class="ph-strip">${photos.map((src, i) => `<span class="ph"><img src="${src}" alt="Defect photo ${i + 1}" data-photo="${i}">${removeAttr ? `<button type="button" class="ph-x" ${removeAttr}="${i}" aria-label="Remove photo ${i + 1}">×</button>` : ''}</span>`).join('')}</div>` : '');
+  const photoInput = (id, n) => (n < MAX_PHOTOS ? `<label class="ph-add">Add a photo<input type="file" accept="image/*" capture="environment" id="${id}" hidden></label>` : `<small>Up to ${MAX_PHOTOS} photos.</small>`);
+
   const FAULT_KINDS = {
     power: 'Power supply failure',
     equipment: 'Communications or display equipment failure',
@@ -1072,17 +1117,72 @@
         <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div></form>`;
     }
 
+    // Photos picked in an open form, kept here so a redraw doesn't lose them.
+    let draftPhotos = [];
+    // The pre-start check being filled in: { rego, odo, items: { key: { state, severity, note, photos } } }.
+    let ps = null;
+
     function defectSheet(me) {
-      const mine = (me.defects || []).slice().reverse().slice(0, 6);
+      const mine = (me.defects || []).slice().reverse().slice(0, 8);
       return `<form class="sheet-form" id="defect-form"><h2>Report a vehicle defect</h2>
         <label>Vehicle<input id="df-rego" required maxlength="10" value="${esc(me.rego)}"></label>
         <label>What part<select id="df-part">${DEFECT_PARTS.map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
         <fieldset class="radios"><legend>How serious</legend>${Object.entries(DEFECT_LEVELS).map(([k, t], i) => `<label><input type="radio" name="df-level" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</fieldset>
         <label>What's wrong<textarea id="df-text" rows="3" maxlength="400" required placeholder="e.g. Inner rear tyre on the trailer losing pressure"></textarea></label>
-        <p class="small">The time, your location and the odometer are added, and your record keeper is told straight away.</p>
+        <div class="ph-field"><span>Photos</span>${photoStrip(draftPhotos, 'data-ph-x')}${photoInput('df-photo', draftPhotos.length)}</div>
+        <p class="small">The time, your location and the odometer are added, and your record keeper gets it straight away, with the photos.</p>
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
         <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div>
-        ${mine.length ? `<h3>Your reports</h3><ul class="df-list">${mine.map((x) => `<li><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span><small>${esc(when(me.zone, x.t))} · ${x.status === 'fixed' ? `fixed ${esc(when(me.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}` : 'open'}</small><p>${esc(x.text)}</p></li>`).join('')}</ul>` : ''}
+        ${mine.length ? `<h3>Your reports</h3><ul class="df-list">${mine.map((x) => `<li><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span><small>${esc(when(me.zone, x.t))}${x.prestart ? ' · pre-start check' : ''} · ${x.status === 'fixed' ? `fixed ${esc(when(me.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}` : 'open'}</small><p>${esc(x.text)}</p>${photoStrip(x.photos)}${defectNotes(me.zone, x)}${x.status === 'fixed' ? '' : `<button type="button" class="link" data-df-note="${esc(x.id)}">Add a note or photo</button>`}</li>`).join('')}</ul>` : ''}
       </form>`;
+    }
+
+    function noteSheet(me, id) {
+      const x = (me.defects || []).find((v) => v.id === id);
+      if (!x) return '<div class="sheet-form"><p>That report has gone.</p><div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Close</button></div></div>';
+      return `<form class="sheet-form" id="dfnote-form"><h2>Add to a defect report</h2>
+        <p><b>${esc(x.rego)} · ${esc(x.part)}</b><br><small>${esc(when(me.zone, x.t))}: ${esc(x.text)}</small></p>
+        <label>Note<textarea id="dn-text" rows="3" maxlength="400" placeholder="e.g. Getting worse; now losing pressure within an hour"></textarea></label>
+        <div class="ph-field"><span>Photos</span>${photoStrip(draftPhotos, 'data-ph-x')}${photoInput('df-photo', (x.photos || []).length + draftPhotos.length)}</div>
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send</button></div></form>`;
+    }
+
+    function prestartDue(me) {
+      if (me.prestartOff) return false;
+      return !(me.prestarts || []).some((p) => p.rego === me.rego && nowMs() - p.t < PRESTART_HOURS * 3600000);
+    }
+
+    function prestartSheet(me) {
+      if (!ps || ps.rego !== me.rego) ps = { rego: me.rego, items: {} };
+      const done = PRESTART_ITEMS.filter((it) => ps.items[it.key] && ps.items[it.key].state).length;
+      const row = (it) => {
+        const v = ps.items[it.key] || {};
+        const k = esc(it.key);
+        return `<li class="ps-item${v.state === 'defect' ? ' ps-bad' : v.state === 'ok' ? ' ps-ok' : ''}">
+          <div class="ps-line"><span>${esc(it.item)}</span><span class="ps-btns"><button type="button" data-ps="${k}" data-v="ok" aria-pressed="${v.state === 'ok'}">OK</button><button type="button" data-ps="${k}" data-v="defect" aria-pressed="${v.state === 'defect'}">Defect</button></span></div>
+          ${v.state === 'defect' ? `<div class="ps-defect">
+            <div class="seg ps-sev" role="group" aria-label="How serious">${Object.entries(DEFECT_LEVELS).map(([lv, t]) => `<button type="button" data-ps-sev="${k}" data-v="${lv}" aria-pressed="${(v.severity || 'minor') === lv}" title="${esc(t)}">${esc(t.split(':')[0])}</button>`).join('')}</div>
+            <small>${esc(DEFECT_LEVELS[v.severity || 'minor'].split(': ')[1])}</small>
+            <label>Note<textarea data-ps-note="${k}" id="psn-${PRESTART_ITEMS.indexOf(it)}" rows="2" maxlength="400" placeholder="What's wrong">${esc(v.note || '')}</textarea></label>
+            <div class="ph-field">${photoStrip(v.photos, `data-ps-phx-${PRESTART_ITEMS.indexOf(it)}`)}${(v.photos || []).length < MAX_PHOTOS ? `<label class="ph-add">Add a photo<input type="file" accept="image/*" capture="environment" data-ps-photo="${k}" hidden></label>` : ''}</div>
+          </div>` : ''}
+        </li>`;
+      };
+      return `<form class="sheet-form prestart" id="ps-form"><h2>Pre-start check · ${esc(me.rego)}</h2>
+        <p class="small">Mark each item OK or Defect. For a defect, say how serious, add a note and photos. Your record keeper gets the check and any defects straight away.</p>
+        ${PRESTART.map(([g, items]) => `<fieldset class="ps-group"><legend>${esc(g)}</legend><ul>${items.map((it) => row(PRESTART_ITEMS.find((x) => x.key === `${g}|${it}`))).join('')}</ul></fieldset>`).join('')}
+        <p class="ps-count">${done} of ${PRESTART_ITEMS.length} checked</p>
+        <button type="button" class="ghost" id="ps-rest-ok"${done === PRESTART_ITEMS.length ? ' disabled' : ''}>Mark the rest OK</button>
+        <p class="form-msg" role="alert">${esc(sheetMsg)}</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Later</button><button type="submit" class="primary">Submit check</button></div></form>`;
+    }
+
+    function prestartSkipSheet(me) {
+      return `<div class="sheet-form"><h2>Pre-start check another way</h2>
+        <p>If you do your pre-start check on paper or in another app, the app can stop asking. Your record keeper sees that you chose this.</p>
+        <p class="small">You can still report a defect at any time from the menu, with notes and photos.</p>
+        <div class="form-buttons stack"><button type="button" class="primary" data-skip="once">I've done it another way today</button><button type="button" class="ghost" data-skip="always">I always do it another way: stop asking</button><button type="button" class="ghost" id="f-cancel">Cancel</button></div></div>`;
     }
 
     function privacySheet() {
@@ -1104,6 +1204,7 @@
         <li><button type="button" data-go="confirm"${unconfirmed(me).length ? '' : ' disabled'}>Confirm my record${unconfirmed(me).length ? '' : ' <small>nothing to confirm</small>'}</button></li>
         <li><button type="button" data-go="vehicle">Change vehicle</button></li>
         <li><button type="button" data-go="settings">My details and work option</button></li>
+        <li><button type="button" data-go="prestart">Pre-start check${me.prestartOff ? ' <small>done another way; tap to do it here</small>' : ''}</button></li>
         <li><button type="button" data-go="defect">Report a vehicle defect</button></li>
         <li><button type="button" data-go="fault">Report a fault with this app or phone</button></li>
         <li><button type="button" data-go="display">Display: ${night ? 'night (dark)' : 'day (bright)'} <small>tap to switch</small></button></li>
@@ -1128,8 +1229,9 @@
     // has typed or picked in a form since the last redraw is put back, with the cursor, so a
     // redraw never loses it. Submitting a form clears this, so the saved values show.
     const edited = new Set();
-    root.addEventListener('input', (e) => { if (e.target.id && e.target.closest('form')) edited.add(e.target.id); });
-    root.addEventListener('change', (e) => { if (e.target.id && e.target.closest('form')) edited.add(e.target.id); });
+    const keepable = (el) => el.id && el.type !== 'file' && el.closest('form');
+    root.addEventListener('input', (e) => { if (keepable(e.target)) edited.add(e.target.id); });
+    root.addEventListener('change', (e) => { if (keepable(e.target)) edited.add(e.target.id); });
     root.addEventListener('submit', () => edited.clear(), true);
     function render(reuse) {
       const kept = [...edited].map((id) => root.querySelector(`#${CSS.escape(id)}`)).filter(Boolean)
@@ -1178,6 +1280,7 @@
           codriver: () => coPicker(me), menu: () => menuSheet(me), confirm: () => confirmSheet(me), add: () => addSheet(me),
           fix: () => fixSheet(me, sheetOpen.slice(4)), twoup: () => twoUpSheet(me), signout: () => signOutSheet(me),
           fault: () => faultSheet(me), defect: () => defectSheet(me), privacy: () => privacySheet(me),
+          dfnote: () => noteSheet(me, sheetOpen.slice(7)), prestart: () => prestartSheet(me), psskip: () => prestartSkipSheet(me),
         }[kind];
         if (html) {
           root.innerHTML = wrap(html());
@@ -1226,6 +1329,7 @@
         ${mgrNote.map((n) => `<div class="mgr-note"><p><b>From ${esc(n.from)}:</b> ${esc(n.text)}</p><button type="button" class="link" data-seen="${n.t}">OK</button></div>`).join('')}
         ${due.length ? `<div class="confirm-due"><p><b>Confirm your record</b> for ${due.map((d) => esc(dayName(d))).join(', ')}.</p><button type="button" class="primary" id="d-confirm">Confirm</button></div>` : ''}
         ${me.coInvite ? inviteCard(me.coInvite.name, me.coInvite.rego, RULESETS[me.ruleset].twoUp ? null : (TWO_UP_OF[me.ruleset] || 'standard-two-up'), 'inv') : ''}
+        ${prestartDue(me) ? `<div class="ps-due"><p><b>Pre-start check</b> for ${esc(me.rego)}</p><div class="ps-due-btns"><button type="button" class="primary" id="d-ps">Start check</button><button type="button" class="link" id="d-ps-skip">I do my pre-start another way</button></div></div>` : ''}
         ${(me.defects || []).filter((x) => x.status !== 'fixed' && x.rego === me.rego).map((x) => `<p class="df-banner df-${x.severity}">Open defect on ${esc(x.rego)}: ${esc(x.part)}. ${x.severity === 'unsafe' ? "Don't drive until it's fixed." : x.severity === 'major' ? 'OK to drive with care; needs fixing soon.' : 'OK to drive.'}</p>`).join('')}
         ${me.coNote ? `<p class="co-note">${esc(me.coNote)} <button type="button" class="link" id="d-co-note">OK</button></p>` : ''}
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
@@ -1314,6 +1418,8 @@
           if (go === 'cv') { sheetOpen = null; render(); openCV(); return; }
           if (go === 'display') { me.display = me.display === 'night' ? 'day' : 'night'; saveMe(me, { touch: false }); return; }
           if (go === 'confirm') { confirmWhy = ''; afterConfirm = null; }
+          if (go === 'prestart' && me.prestartOff) { me.prestartOff = false; saveMe(me, { touch: false }); }
+          if (go === 'defect') draftPhotos = [];
           sheetOpen = go;
           render();
         }));
@@ -1425,17 +1531,95 @@
         });
         return;
       }
+      // Photos: picked, made smaller, and kept with the form until it's sent.
+      const bindPhoto = (input, add) => {
+        if (!input) return;
+        input.addEventListener('change', async () => {
+          const f = input.files && input.files[0];
+          if (!f) return;
+          try { add(await readPhoto(f)); sheetMsg = ''; } catch (err) { sheetMsg = err.message; }
+          render();
+        });
+      };
+      if (kind === 'defect' || kind === 'dfnote') {
+        bindPhoto(root.querySelector('#df-photo'), (src) => draftPhotos.push(src));
+        root.querySelectorAll('[data-ph-x]').forEach((b) => b.addEventListener('click', () => { draftPhotos.splice(+b.dataset.phX, 1); render(); }));
+        root.querySelectorAll('[data-df-note]').forEach((b) => b.addEventListener('click', () => { draftPhotos = []; sheetMsg = ''; sheetOpen = `dfnote:${b.dataset.dfNote}`; render(); }));
+      }
       if (kind === 'defect') {
         root.querySelector('#defect-form').addEventListener('submit', (e) => {
           e.preventDefault();
           const last = me.events[me.events.length - 1];
           const severity = root.querySelector('[name=df-level]:checked').value;
           const rego = val('#df-rego').toUpperCase();
-          me.defects = [...(me.defects || []), { id: newId(), t: nowMs(), rego, part: val('#df-part'), severity, text: val('#df-text'), place: herePlace(me), odo: last && last.odo != null ? last.odo : null, status: 'open' }];
+          me.defects = [...(me.defects || []), { id: newId(), t: nowMs(), rego, part: val('#df-part'), severity, text: val('#df-text'), photos: draftPhotos, notes: [], place: herePlace(me), odo: last && last.odo != null ? last.odo : null, status: 'open' }];
           me.coNote = severity === 'unsafe' ? `Defect report sent to your record keeper. Don't drive ${rego} until it's fixed.` : 'Defect report sent to your record keeper.';
+          draftPhotos = [];
+          sheetOpen = null;
+          saveMe(me);
+          if (storageFailed) me.coNote = 'The phone is out of room for photos: the report was not kept. Try fewer photos.';
+        });
+      }
+      if (kind === 'dfnote') {
+        root.querySelector('#dfnote-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const id = sheetOpen.slice(7);
+          const text = val('#dn-text');
+          if (!text && !draftPhotos.length) { sheetMsg = 'Add a note or a photo.'; render(); return; }
+          me.defects = (me.defects || []).map((x) => (x.id === id ? { ...x, photos: (x.photos || []).concat(draftPhotos), notes: [...(x.notes || []), { t: nowMs(), by: me.name, text, photos: draftPhotos.length }] } : x));
+          draftPhotos = [];
+          me.coNote = 'Sent to your record keeper.';
+          sheetOpen = 'defect';
+          saveMe(me);
+        });
+      }
+      if (kind === 'prestart') {
+        const set = (key, patch) => { ps.items[key] = { ...(ps.items[key] || {}), ...patch }; };
+        root.querySelectorAll('[data-ps]').forEach((b) => b.addEventListener('click', () => { set(b.dataset.ps, { state: b.dataset.v }); render(); }));
+        root.querySelectorAll('[data-ps-sev]').forEach((b) => b.addEventListener('click', () => { set(b.dataset.psSev, { severity: b.dataset.v }); render(); }));
+        root.querySelectorAll('[data-ps-note]').forEach((t) => t.addEventListener('input', () => set(t.dataset.psNote, { note: t.value })));
+        root.querySelectorAll('[data-ps-photo]').forEach((inp) => bindPhoto(inp, (src) => { const k = inp.dataset.psPhoto; set(k, { photos: [...((ps.items[k] || {}).photos || []), src] }); }));
+        PRESTART_ITEMS.forEach((it, i) => root.querySelectorAll(`[data-ps-phx-${i}]`).forEach((b) => b.addEventListener('click', () => {
+          const ph = [...(ps.items[it.key].photos || [])];
+          ph.splice(+b.getAttribute(`data-ps-phx-${i}`), 1);
+          set(it.key, { photos: ph });
+          render();
+        })));
+        on('#ps-rest-ok', () => { PRESTART_ITEMS.forEach((it) => { if (!(ps.items[it.key] || {}).state) set(it.key, { state: 'ok' }); }); render(); });
+        root.querySelector('#ps-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const left = PRESTART_ITEMS.filter((it) => !(ps.items[it.key] || {}).state);
+          if (left.length) { sheetMsg = `Check every item: ${left.length} left, starting with ${left[0].item}.`; render(); return; }
+          const bad = PRESTART_ITEMS.filter((it) => ps.items[it.key].state === 'defect');
+          const noNote = bad.find((it) => !(ps.items[it.key].note || '').trim());
+          if (noNote) { sheetMsg = `Add a note for the defect: ${noNote.item}.`; render(); return; }
+          const last = me.events[me.events.length - 1];
+          const t = nowMs();
+          const place = herePlace(me);
+          const odo = last && last.odo != null ? last.odo : null;
+          const id = newId();
+          const defects = bad.map((it) => {
+            const v = ps.items[it.key];
+            return { id: newId(), t, rego: me.rego, part: `${it.group}: ${it.item}`, severity: v.severity || 'minor', text: v.note.trim(), photos: v.photos || [], notes: [], place, odo, status: 'open', prestart: id };
+          });
+          me.defects = [...(me.defects || []), ...defects];
+          me.prestarts = [...(me.prestarts || []), { id, t, rego: me.rego, place, odo, method: 'app', items: PRESTART_ITEMS.length, defects: defects.map((x) => x.id) }];
+          me.coNote = defects.some((x) => x.severity === 'unsafe') ? `Pre-start check sent. Don't drive ${me.rego} until the unsafe defect is fixed.` : `Pre-start check sent to your record keeper${defects.length ? ` with ${defects.length} defect${defects.length === 1 ? '' : 's'}` : ': all OK'}.`;
+          ps = null;
+          sheetMsg = '';
           sheetOpen = null;
           saveMe(me);
         });
+      }
+      if (kind === 'psskip') {
+        root.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', () => {
+          const always = b.dataset.skip === 'always';
+          me.prestarts = [...(me.prestarts || []), { id: newId(), t: nowMs(), rego: me.rego, place: herePlace(me), method: 'other', always }];
+          if (always) me.prestartOff = true;
+          me.coNote = always ? 'The app will stop asking for a pre-start check. Turn it back on from the menu.' : 'Noted: pre-start check done another way.';
+          sheetOpen = null;
+          saveMe(me);
+        }));
       }
       if (kind === 'fault') {
         root.querySelector('#fault-form').addEventListener('submit', (e) => {
@@ -1496,6 +1680,8 @@
       on('#sim-yes', () => saveWithPair(me, { ...me, coDriver: { ...me.coDriver, status: 'confirmed', at: nowMs() } }));
       on('#sim-no', () => saveMe({ ...me, coDriver: null, coNote: `${me.coDriver.name} declined your co-driver request.` }));
       on('#d-co-note', () => saveMe({ ...me, coNote: null }, { touch: false }));
+      on('#d-ps', () => { sheetMsg = ''; sheetOpen = 'prestart'; render(); });
+      on('#d-ps-skip', () => { sheetOpen = 'psskip'; render(); });
       on('#d-invite', () => {
         unlockAudio();
         const d = fleetDrivers(me).find((x) => !me.coDriver || x.id !== me.coDriver.id);
@@ -2078,7 +2264,20 @@
         return;
       }
       const f = loadFixes();
-      f[id] = fix;
+      f[id] = { ...(f[id] || {}), ...fix };
+      try { localStorage.setItem(FIXES, JSON.stringify(f)); } catch (e) { /* kept for this visit */ }
+      render();
+    }
+    function addNote(d, id, text) {
+      const note = { t: nowMs(), by: 'Record keeper', text };
+      if (d.device) {
+        const me = loadMe();
+        me.defects = (me.defects || []).map((x) => (x.id === id ? { ...x, notes: [...(x.notes || []), note] } : x));
+        saveMe(me, { touch: false });
+        return;
+      }
+      const f = loadFixes();
+      f[id] = { ...(f[id] || {}), notes: [...((f[id] || {}).notes || []), note] };
       try { localStorage.setItem(FIXES, JSON.stringify(f)); } catch (e) { /* kept for this visit */ }
       render();
     }
@@ -2098,6 +2297,19 @@
           if (!seen.has(k1)) { seen.add(k1); fresh.push({ key: k1, id: d.id, tone: 'check', title: 'Compliance check', text: `${d.name}'s phone was put in the Compliance View at ${wall(d.zone, c.t).text} ${d.zone} time, at ${placeName(c.place)}. An authorised officer is checking their diary.` }); }
           const k2 = `${k1}:end`;
           if (c.end && !seen.has(k2)) { seen.add(k2); fresh.push({ key: k2, id: d.id, tone: 'done', title: 'Compliance check ended', text: `${d.name}'s phone left the Compliance View at ${wall(d.zone, c.end).text} ${d.zone} time, after ${hm(Math.max(1, Math.round((c.end - c.t) / 60000)))}.` }); }
+        });
+        (d.prestarts || []).forEach((p) => {
+          const k = `ps:${d.id}:${p.id}`;
+          if (seen.has(k)) return;
+          seen.add(k);
+          const found = (d.defects || []).filter((x) => x.prestart === p.id);
+          const unsafe = found.filter((x) => x.severity === 'unsafe');
+          if (primed && unsafe.length) dfWaiting.set(k, { since: nowMs(), defectId: unsafe[0].id, name: d.name, phone: d.phone, zone: d.zone, x: unsafe[0] });
+          fresh.push({ key: k, id: d.id, tone: unsafe.length ? 'bad' : found.length ? 'defect' : 'done',
+            title: `Pre-start check: ${p.rego}`,
+            text: p.method === 'other' ? `${d.name} says they did the pre-start check another way${p.always ? ' (the app has stopped asking)' : ''}, at ${wall(d.zone, p.t).text}.`
+              : `${d.name} did the pre-start check at ${wall(d.zone, p.t).text}, near ${placeName(p.place)}: ${found.length ? `${found.length} defect${found.length === 1 ? '' : 's'}${unsafe.length ? `, ${unsafe.length} unsafe` : ''} (${found.map((x) => x.part.split(': ').pop()).join(', ')})` : 'all OK'}.` });
+          found.forEach((x) => seen.add(`df:${d.id}:${x.id}`));
         });
         (d.defects || []).forEach((x) => {
           const k = `df:${d.id}:${x.id}`;
@@ -2136,7 +2348,7 @@
         const n = notices.find((x) => x.key === b.dataset.nOpen);
         drop(b.dataset.nOpen);
         if (!n) return;
-        selected = n.id; view = TODAY; page = n.key.startsWith('df:') ? 'defects' : 'drivers'; root.dataset.detail = 'on'; rkOpen = '';
+        selected = n.id; view = TODAY; page = /^(df|ps):/.test(n.key) ? 'defects' : 'drivers'; root.dataset.detail = 'on'; rkOpen = '';
         render();
       }));
     }
@@ -2155,7 +2367,7 @@
       const fixes = loadFixes();
       const list = linkPartner(sampleDrivers(now), me)
         .map((d) => (hist[d.id] ? { ...d, events: d.events.concat(hist[d.id]).sort((x, y) => x.t - y.t) } : d))
-        .map((d) => (d.defects ? { ...d, defects: d.defects.map((x) => (fixes[x.id] ? { ...x, ...fixes[x.id] } : x)) } : d));
+        .map((d) => (d.defects ? { ...d, defects: d.defects.map((x) => (fixes[x.id] ? { ...x, ...fixes[x.id], notes: (x.notes || []).concat(fixes[x.id].notes || []) } : x)) } : d));
       if (me) {
         // The manager sees only what the phone has sent. With no signal, newer entries wait on the
         // phone until it reconnects (EWD Standards s 19(3)).
@@ -2163,7 +2375,7 @@
         const sent = (t) => !s.offline || t <= (s.lastSent || 0);
         const got = me.events.filter((e) => sent(e.created || e.t));
         const checks = (me.cvChecks || []).filter((c) => sent(c.t)).map((c) => (c.end && !sent(c.end) ? { ...c, end: undefined } : c));
-        list.unshift({ ...me, events: got, cvChecks: checks, defects: (me.defects || []).filter((x) => sent(x.t)), held: me.events.length - got.length, device: true });
+        list.unshift({ ...me, events: got, cvChecks: checks, defects: (me.defects || []).filter((x) => sent(x.t)), prestarts: (me.prestarts || []).filter((x) => sent(x.t)), held: me.events.length - got.length, device: true });
       }
       return list;
     }
@@ -2233,6 +2445,7 @@
         ${faults.length ? `<div class="rk-faults"><h4>Faults reported by the app or the driver</h4><ul>${faults.map((f) => `<li><small>${esc(when(d.zone, f.t))}${f.reported ? ' · reported by the driver' : ' · found by the app'}</small> ${esc(f.text)}</li>`).join('')}</ul>
           <p class="sub">If the phone has malfunctioned, or been lost or stolen, the driver tells you within 2 business days, and you tell the NHVR within 2 business days. Meanwhile the driver keeps supplementary records or a written work diary.</p></div>` : ''}
         ${(d.cvChecks || []).length ? `<div class="rk-checks"><h4>Compliance checks</h4><ul>${(d.cvChecks || []).slice().reverse().map((c) => `<li><b>${esc(when(d.zone, c.t))}</b> at ${esc(placeName(c.place))}${c.place && c.place[2] != null ? ` <small>(${c.place[2].toFixed(5)}, ${c.place[3].toFixed(5)})</small>` : ''} · ${c.end ? `ended ${esc(wall(d.zone, c.end).text)}, ${esc(hm(Math.max(1, Math.round((c.end - c.t) / 60000))))}` : '<span class="chk">in the Compliance View now</span>'}</li>`).join('')}</ul></div>` : ''}
+        ${(d.prestarts || []).length ? `<div class="rk-checks"><h4>Pre-start checks</h4><ul>${(d.prestarts || []).slice().reverse().slice(0, 10).map((p) => `<li><b>${esc(when(d.zone, p.t))}</b> · ${esc(p.rego)} · ${p.method === 'other' ? `done another way${p.always ? ' (the app has stopped asking)' : ''}` : `${p.items} items, ${(p.defects || []).length ? `${p.defects.length} defect${p.defects.length === 1 ? '' : 's'}` : 'all OK'}`}${p.place && p.place[0] ? ` · ${esc(placeName(p.place))}` : ''}</li>`).join('')}</ul></div>` : ''}
         ${(d.defects || []).length ? `<div class="rk-defects"><h4>Vehicle defects reported</h4><ul class="df-rows">${(d.defects || []).slice().reverse().map((x) => defectRow(d, x)).join('')}</ul></div>` : ''}
         <div class="rk-btns">
           <button type="button" class="ghost" id="rk-pdf">Report for an authorised officer (PDF)</button>
@@ -2351,12 +2564,16 @@
     // Vehicle defects reported by drivers, open first, newest first. The record keeper marks each one
     // fixed, with a note, and the driver sees that on their phone.
     let fixing = '';
+    let noting = '';
     function defectRow(d, x) {
       return `<li class="df-row df-${x.severity}${x.status === 'fixed' ? ' df-fixed' : ''}">
         <div class="df-main"><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-tag df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span>
           <p>${esc(x.text)}</p>
           <small>${esc(when(d.zone, x.t))} ${esc(d.zone)} time · ${esc(placeName(x.place))}${x.odo != null ? ` · ${Number(x.odo).toLocaleString('en-AU')} km` : ''} · reported by <button type="button" class="link" data-open="${esc(d.id)}">${esc(d.name)}</button></small>
-          ${x.status === 'fixed' ? `<small class="df-done">Fixed ${esc(when(d.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}</small>` : ''}</div>
+          ${photoStrip(x.photos)}
+          ${defectNotes(d.zone, x)}
+          ${x.status === 'fixed' ? `<small class="df-done">Fixed ${esc(when(d.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}</small>` : ''}
+          ${noting === x.id ? `<form class="df-fix" data-note-form="${esc(x.id)}" data-driver="${esc(d.id)}"><label>Note${d.device ? ' <small>the driver sees it</small>' : ''}<input class="df-note-text" required maxlength="200"></label><div class="rk-btns"><button type="submit" class="primary">Add note</button><button type="button" class="ghost" data-fix-cancel>Cancel</button></div></form>` : `<button type="button" class="link" data-note-open="${esc(x.id)}">Add a note</button>`}</div>
         ${x.status === 'fixed' ? '' : fixing === x.id ? `<form class="df-fix" data-fix-form="${esc(x.id)}" data-driver="${esc(d.id)}"><label>What was done<input class="df-note" required maxlength="120"></label><div class="rk-btns"><button type="submit" class="primary">Mark fixed</button><button type="button" class="ghost" data-fix-cancel>Cancel</button></div></form>` : `<button type="button" class="ghost" data-fix-open="${esc(x.id)}">Mark fixed</button>`}
       </li>`;
     }
@@ -2367,13 +2584,38 @@
       const done = all.filter((r) => r.x.status === 'fixed').sort((p, q) => q.x.t - p.x.t);
       return `<section class="mgr-page">
         <header class="page-head"><div><h2>Vehicle defects</h2><p class="sub">Reported by drivers from the app. ${open.length ? `${open.length} open.` : 'None open.'} Defects aren't part of the work diary, so they don't show in the Compliance View.</p></div></header>
+        <h3>Pre-start checks in the last ${PRESTART_HOURS} hours</h3>
+        <ul class="ps-sum">${list.map(({ d }) => {
+          const p = (d.prestarts || []).filter((v) => nowMs() - v.t < PRESTART_HOURS * 3600000).pop();
+          const n = p && p.defects ? p.defects.length : 0;
+          return `<li class="${!p ? 'ps-none' : n ? 'ps-found' : 'ps-fine'}"><button type="button" class="link" data-open="${esc(d.id)}">${esc(d.name)}</button> <small>${esc(d.rego)}</small>
+            <span>${!p ? 'No pre-start check' : p.method === 'other' ? `Done another way${p.always ? ' (always)' : ''} · ${esc(wall(d.zone, p.t).text)}` : `${esc(wall(d.zone, p.t).text)} · ${n ? `${n} defect${n === 1 ? '' : 's'}` : 'all OK'}`}</span></li>`;
+        }).join('')}</ul>
+        <h3>Open defects</h3>
         ${open.length ? `<ul class="df-rows">${open.map((r) => defectRow(r.d, r.x)).join('')}</ul>` : '<p class="empty">No open defects.</p>'}
         ${done.length ? `<h3>Fixed</h3><ul class="df-rows">${done.map((r) => defectRow(r.d, r.x)).join('')}</ul>` : ''}
       </section>`;
     }
     function bindDefects(list) {
-      root.querySelectorAll('[data-fix-open]').forEach((b) => b.addEventListener('click', () => { fixing = b.dataset.fixOpen; rkOpen = 'fix'; render(); const i = root.querySelector('.df-note'); if (i) i.focus(); }));
-      root.querySelectorAll('[data-fix-cancel]').forEach((b) => b.addEventListener('click', () => { fixing = ''; rkOpen = ''; render(); }));
+      root.querySelectorAll('[data-fix-open]').forEach((b) => b.addEventListener('click', () => { fixing = b.dataset.fixOpen; noting = ''; rkOpen = 'fix'; render(); const i = root.querySelector('.df-note'); if (i) i.focus(); }));
+      root.querySelectorAll('[data-fix-cancel]').forEach((b) => b.addEventListener('click', () => { fixing = ''; noting = ''; rkOpen = ''; render(); }));
+      root.querySelectorAll('[data-note-open]').forEach((b) => b.addEventListener('click', () => { noting = b.dataset.noteOpen; fixing = ''; rkOpen = 'note-df'; render(); const i = root.querySelector('.df-note-text'); if (i) i.focus(); }));
+      root.querySelectorAll('[data-note-form]').forEach((f) => f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const x = list.find((r) => r.d.id === f.dataset.driver);
+        const text = f.querySelector('.df-note-text').value.trim();
+        noting = '';
+        rkOpen = '';
+        if (x && text) addNote(x.d, f.dataset.noteForm, text);
+      }));
+      // A photo opens full size; a click closes it.
+      root.querySelectorAll('.df-row img[data-photo]').forEach((img) => img.addEventListener('click', () => {
+        const v = document.createElement('div');
+        v.className = `photo-view${opts.host ? ' in-host' : ''}`;
+        v.innerHTML = `<img src="${img.src}" alt="${esc(img.alt)}"><p>Click to close</p>`;
+        v.addEventListener('click', () => v.remove());
+        (opts.host || document.body).append(v);
+      }));
       root.querySelectorAll('[data-fix-form]').forEach((f) => f.addEventListener('submit', (e) => {
         e.preventDefault();
         const x = list.find((r) => r.d.id === f.dataset.driver);
