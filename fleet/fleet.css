@@ -19,7 +19,7 @@
 .fleet .chip{border:1.5px solid var(--ink);border-radius:6px;padding:4px 10px;background:var(--bg);font-weight:700;letter-spacing:.06em;white-space:nowrap}
 .fleet .status{margin:0;font-weight:600;font-size:15px}
 .fleet .status.s-W{color:var(--work)}
-.fleet .status.s-R,.fleet .status.s-B{color:var(--rest)}
+.fleet .status.s-R{color:var(--rest)}
 .fleet .zone{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:var(--panel);font-size:14px}
 .fleet .scroll{overflow-x:auto;container-type:inline-size}
 @container (max-width:400px){.changes th:nth-child(4),.changes td:nth-child(4){display:none}.fleet .changes small.co-m{display:block}}
@@ -33,11 +33,10 @@
 .btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px;margin-top:10px}
 .fleet .big{min-height:84px;border-radius:16px;border:2px solid currentColor;background:var(--bg);font-size:22px;font-weight:800;letter-spacing:.02em}
 .big.work{color:var(--work)}
-.big.rest,.big.berth{color:var(--rest)}
-.fleet .big.berth{font-size:17px}
+.big.rest{color:var(--rest)}
 .big.on{color:#fff;border-color:transparent}
 .big.work.on{background:var(--work)}
-.big.rest.on,.big.berth.on{background:var(--rest)}
+.big.rest.on{background:var(--rest)}
 .big:active{transform:translateY(1px)}
 .fleet .big{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px}
 .fleet .big small{font-size:13px;font-weight:700;letter-spacing:0;line-height:1.2}

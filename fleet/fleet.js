@@ -78,7 +78,10 @@
   function loadMe() {
     try {
       const v = JSON.parse(localStorage.getItem(STORE));
-      return v && typeof v.name === 'string' ? v : null;
+      if (!v || typeof v.name !== 'string') return null;
+      // Rest in berth is now just rest.
+      if (Array.isArray(v.events)) v.events = v.events.map((e) => (e.type === 'B' ? { ...e, type: 'R', moving: true } : e));
+      return v;
     } catch (e) {
       return null;
     }
@@ -103,7 +106,8 @@
   };
 
   // Events for the 14 days before today and today up to now. Each work stretch drives to the next
-  // stop on the route; rest is taken where it ends. `berth` marks rest in a moving sleeper berth.
+  // stop on the route; rest is taken where it ends. With `berth` (two-up), the rest between a
+  // day's shifts is taken while the co-driver drives on, so it's marked `moving`.
   function sampleEvents(state, routeKey, pattern, now, opts = {}) {
     // With `endIn`, start wherever makes the driver be in that state now.
     if (opts.endIn && opts.start == null) {
@@ -133,8 +137,8 @@
         const end = epochAt(state, d, Math.round(b * 60));
         events.push({ t: start, type: 'W', place: place(), rego: opts.rego, co: opts.co });
         move();
-        const restType = opts.berth && k < blocks.length - 1 ? 'B' : 'R';
-        events.push({ t: end, type: restType, place: place(), rego: opts.rego, co: opts.co });
+        const moving = !!(opts.berth && k < blocks.length - 1);
+        events.push({ t: end, type: 'R', place: place(), rego: opts.rego, co: opts.co, ...(moving ? { moving } : {}) });
       });
     }
     return events.filter((e) => e.t <= now).sort((x, y) => x.t - y.t);
@@ -147,11 +151,15 @@
     return blocks.map(([a, b]) => [h + a, h + b]);
   }
 
-  // A two-up partner's record, from the other driver's: same truck and places, driving while the
-  // other is in the berth and in the berth while the other drives.
+  // A two-up partner's sample record, from the other driver's: same truck and places, resting
+  // while the other drives and driving while the other rests between shifts. (Sample data only:
+  // the apps never change one driver's record because of the other's.)
   function partnerEvents(events, co) {
-    const swap = { W: 'B', B: 'W', R: 'R' };
-    return events.map((e) => ({ ...e, type: swap[e.type], co }));
+    return events.map((e) => {
+      if (e.type === 'W') return { ...e, type: 'R', moving: true, co };
+      if (e.moving) return { ...e, type: 'W', moving: undefined, co };
+      return { ...e, co };
+    });
   }
 
   function sampleDrivers(now) {
@@ -249,7 +257,7 @@
     // Where the driver is: the last change, moving along towards the next stop while on work.
     const route = ROUTES[d.route] || ROUTES.bruce;
     let pos = last ? last.place : route[0];
-    if (last && last.type !== 'R') {
+    if (last && (last.type === 'W' || last.moving)) {
       const to = nextStop(ev, d.route);
       const f = Math.min(0.9, (now - last.t) / (3 * 3600000));
       pos = [last.place[0], last.place[1], last.place[2] + (to[2] - last.place[2]) * f, last.place[3] + (to[3] - last.place[3]) * f, to[0]];
@@ -403,14 +411,14 @@
     const notes = (a.d.coLog || []).concat(optionNotes).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
     if (!rows.length && !notes.length) return '<p class="empty">No work or rest changes on this day.</p>';
     const all = rows.concat(notes).sort((x, y) => x.t - y.t);
-    const label = { W: 'Start work', R: 'Start rest', B: 'Rest in berth' };
+    const label = { W: 'Start work', R: 'Start rest' };
     return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th></tr></thead><tbody>
       ${all.map((e) => e.note ? `<tr class="c-N"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="3">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   }
 
   // A drawn route map (the real app would use map tiles): the last 24 hours of travel, solid
-  // while on work and dashed while resting in a moving sleeper berth, and where the driver is now.
+  // while on work and dashed while resting as the vehicle moved (two-up), and where the driver is now.
   function map(a, width) {
     const since = a.now - 24 * 3600000;
     const ev = a.d.events.filter((e) => e.t >= since);
@@ -441,8 +449,8 @@
     for (let i = 0; i < ev.length; i++) {
       const from = ev[i].place;
       const to = i + 1 < ev.length ? ev[i + 1].place : a.pos;
-      if (ev[i].type === 'R') continue;
-      segs += `<line x1="${X(from[3]).toFixed(1)}" y1="${Y(from[2]).toFixed(1)}" x2="${X(to[3]).toFixed(1)}" y2="${Y(to[2]).toFixed(1)}" class="${ev[i].type === 'B' ? 'trk-berth' : 'trk-work'}"/>`;
+      if (ev[i].type === 'R' && from[0] === to[0] && from[2] === to[2]) continue;
+      segs += `<line x1="${X(from[3]).toFixed(1)}" y1="${Y(from[2]).toFixed(1)}" x2="${X(to[3]).toFixed(1)}" y2="${Y(to[2]).toFixed(1)}" class="${ev[i].type === 'R' ? 'trk-berth' : 'trk-work'}"/>`;
     }
     const towns = new Map();
     for (const p of pts.slice(0, -1)) towns.set(p[0], p);
@@ -453,12 +461,12 @@
       <defs><pattern id="mapgrid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" class="map-grid"/></pattern></defs>
       <rect x="-2000" y="-2000" width="${W + 4000}" height="${Hh + 4000}" class="map-land"/><rect x="-2000" y="-2000" width="${W + 4000}" height="${Hh + 4000}" fill="url(#mapgrid)"/>
       <polyline points="${route}" class="road"/>${segs}${dots}${me}</svg>
-      <p class="map-key"><span class="k-work"></span>On work <span class="k-berth"></span>Rest in berth (moving) <span class="k-me"></span>Now · drawn map for the mock-up</p></div>`;
+      <p class="map-key"><span class="k-work"></span>On work <span class="k-berth"></span>On rest, vehicle moving <span class="k-me"></span>Now · drawn map for the mock-up</p></div>`;
   }
 
   function stateText(a) {
     if (!a.since) return 'No entries yet';
-    const word = { W: 'On work', R: 'On rest', B: 'Resting in berth' }[a.state];
+    const word = { W: 'On work', R: 'On rest' }[a.state] || 'On rest';
     return `${word} since ${wall(a.d.zone, a.since).text} · ${hm((a.now - a.since) / 60000)}`;
   }
 
@@ -546,7 +554,7 @@
   // Alarm steps before the end of a work stretch: minutes left, and the colour the screen flashes.
   const ALARMS = [[30, 'orange'], [15, 'red'], [10, 'red'], [5, 'red']];
   // Above walking pace REST can't be chosen: the vehicle has to be stopped, though the driver may be
-  // walking around with the phone. Resting in a berth is still allowed.
+  // walking around with the phone. A two-up driver can still rest while the co-driver drives.
   const REST_LOCK_KMH = 7;
   // The lock uses the average GPS speed over this many seconds, leaving out the highest readings, so
   // jumps in the GPS fix (common when parked near buildings or under a shed roof) don't lock REST.
@@ -689,7 +697,7 @@
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
         ${restLocked('R') ? `<p class="moving">Moving at ${Math.round(avgSpeed())} km/h</p>` : ''}
-        <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}${twoUp ? bigButton('B', 'Rest in berth', 'berth', a) : ''}</div>
+        <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}</div>
         <p class="tap-hint">Tap twice to change</p>
         ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
         ${toStop != null ? `<p class="next${toStop <= 30 ? ' soon' : ''}">${a.stretch.over || toStop <= 0 ? 'Over a limit: rest now.' : `Rest needed in ${hm(toStop)}, by ${esc(wall(me.zone, a.stretch.stopEpoch).text)}.`}</p>` : ''}
@@ -829,7 +837,8 @@
     // ---- Two taps to change, and no REST while moving ----
 
     function restLocked(act) {
-      return act === 'R' && avgSpeed() > REST_LOCK_KMH;
+      const twoUp = lastA && RULESETS[lastA.d.ruleset].twoUp;
+      return act === 'R' && !twoUp && avgSpeed() > REST_LOCK_KMH;
     }
 
     function bigButton(act, label, cls, a) {
@@ -846,7 +855,7 @@
       if (armed && armed.act === act && armed.until > Date.now()) {
         armed = null;
         clearTimeout(armTimer);
-        if (act !== 'W') hideAlarm();
+        if (act === 'R') hideAlarm();
         change(act);
         return;
       }
@@ -901,7 +910,8 @@
 
     function hideAlarm() {
       clearInterval(beepTimer);
-      if (alarmEl) alarmEl.remove();
+      if (!alarmEl) return;
+      alarmEl.remove();
       alarmEl = null;
       if (navigator.vibrate) navigator.vibrate(0);
     }
@@ -940,7 +950,7 @@
       const route = ROUTES[me.route] || ROUTES.bruce;
       let place = last ? last.place : route[0];
       // Simulated GPS: after a stretch of work the driver has reached the next stop.
-      if (last && last.type !== 'R' && type !== 'B') place = nextStop(me.events, me.route);
+      if (last && last.type === 'W') place = nextStop(me.events, me.route);
       const co = RULESETS[me.ruleset].twoUp && coConfirmed(me) ? me.coDriver.name : undefined;
       me.events.push({ t: nowMs(), type, place, rego: me.rego, co });
       saveMe(me);
