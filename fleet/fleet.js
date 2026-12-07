@@ -256,6 +256,7 @@
       // A few defect reports and a roadside compliance check, so the manager pages have some.
       const at = (h) => { const t = Math.round((now - h * 3600000) / 60000) * 60000; const e = d.events.filter((x) => x.t <= t).pop(); return { t, place: e ? e.place.slice(0, 4) : null, odo: e ? e.odo : null }; };
       const x = {};
+      if (d.id === 'sam') { const w = at(26); x.defects = [{ id: 'df-sam-1', t: w.t, rego: d.rego, part: 'Mirrors, windscreen and wipers', severity: 'minor', text: "Stone chip in the windscreen, passenger side, out of the driver's line of sight.", place: w.place, odo: w.odo, status: 'open' }]; }
       if (d.id === 'priya') { const w = at(5); x.defects = [{ id: 'df-priya-1', t: w.t, rego: d.rego, part: 'Tyres and wheels', severity: 'major', text: 'Inner rear tyre on the trailer losing pressure. Checked and topped up.', place: w.place, odo: w.odo, status: 'open' }]; }
       if (d.id === 'ana') { const w = at(60); x.defects = [{ id: 'df-ana-1', t: w.t, rego: d.rego, part: 'Lights and indicators', severity: 'minor', text: 'Left marker light out.', place: w.place, odo: w.odo, status: 'fixed', fixedAt: w.t + 20 * 3600000, fixNote: 'Globe replaced at the depot' }]; }
       if (d.id === 'lee') { const w = at(74); x.cvChecks = [{ id: 'cv-lee-1', t: w.t, end: w.t + 18 * 60000, place: w.place, rego: d.rego }]; }
@@ -772,9 +773,9 @@
   // Vehicle defects the driver reports (not part of the work diary, so not in the Compliance View).
   const DEFECT_PARTS = ['Brakes', 'Tyres and wheels', 'Lights and indicators', 'Steering and suspension', 'Coupling and towing', 'Load restraint', 'Mirrors, windscreen and wipers', 'Engine, leaks and fluids', 'Body, doors and cabin', 'Gauges and warning lights', 'Other'];
   const DEFECT_LEVELS = {
-    minor: 'Minor: fix at the next service',
-    major: 'Needs fixing soon: drive with care',
-    unsafe: "Unsafe: don't drive the vehicle",
+    minor: "Minor: OK to drive, fix when convenient (e.g. a windscreen chip that doesn't affect vision)",
+    major: 'Needs fixing soon: OK to drive with care',
+    unsafe: "Unsafe: don't drive until it's fixed",
   };
   const FAULT_KINDS = {
     power: 'Power supply failure',
@@ -1076,7 +1077,7 @@
       return `<form class="sheet-form" id="defect-form"><h2>Report a vehicle defect</h2>
         <label>Vehicle<input id="df-rego" required maxlength="10" value="${esc(me.rego)}"></label>
         <label>What part<select id="df-part">${DEFECT_PARTS.map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
-        <fieldset class="radios"><legend>How serious</legend>${Object.entries(DEFECT_LEVELS).map(([k, t], i) => `<label><input type="radio" name="df-level" value="${k}"${i === 1 ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</fieldset>
+        <fieldset class="radios"><legend>How serious</legend>${Object.entries(DEFECT_LEVELS).map(([k, t], i) => `<label><input type="radio" name="df-level" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</fieldset>
         <label>What's wrong<textarea id="df-text" rows="3" maxlength="400" required placeholder="e.g. Inner rear tyre on the trailer losing pressure"></textarea></label>
         <p class="small">The time, your location and the odometer are added, and your record keeper is told straight away.</p>
         <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div>
@@ -1225,7 +1226,7 @@
         ${mgrNote.map((n) => `<div class="mgr-note"><p><b>From ${esc(n.from)}:</b> ${esc(n.text)}</p><button type="button" class="link" data-seen="${n.t}">OK</button></div>`).join('')}
         ${due.length ? `<div class="confirm-due"><p><b>Confirm your record</b> for ${due.map((d) => esc(dayName(d))).join(', ')}.</p><button type="button" class="primary" id="d-confirm">Confirm</button></div>` : ''}
         ${me.coInvite ? inviteCard(me.coInvite.name, me.coInvite.rego, RULESETS[me.ruleset].twoUp ? null : (TWO_UP_OF[me.ruleset] || 'standard-two-up'), 'inv') : ''}
-        ${(me.defects || []).filter((x) => x.status !== 'fixed' && x.rego === me.rego).map((x) => `<p class="df-banner df-${x.severity}">Open defect on ${esc(x.rego)}: ${esc(x.part)}${x.severity === 'unsafe' ? ". Don't drive until it's fixed." : ''}</p>`).join('')}
+        ${(me.defects || []).filter((x) => x.status !== 'fixed' && x.rego === me.rego).map((x) => `<p class="df-banner df-${x.severity}">Open defect on ${esc(x.rego)}: ${esc(x.part)}. ${x.severity === 'unsafe' ? "Don't drive until it's fixed." : x.severity === 'major' ? 'OK to drive with care; needs fixing soon.' : 'OK to drive.'}</p>`).join('')}
         ${me.coNote ? `<p class="co-note">${esc(me.coNote)} <button type="button" class="link" id="d-co-note">OK</button></p>` : ''}
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
         <p class="status s-${a.state}">${esc(stateText(a))}</p>

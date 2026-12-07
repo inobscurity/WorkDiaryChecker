@@ -539,3 +539,4 @@ body.fleet{margin:0;min-height:100vh}
 .df-list p{margin:2px 0 0}
 .df-list .df-unsafe{color:var(--red)}
 .df-list .df-major{color:var(--amber)}
+.df-banner.df-minor{background:var(--panel);color:var(--ink);font-weight:500}
