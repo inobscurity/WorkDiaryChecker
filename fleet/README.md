@@ -5,7 +5,7 @@ A first working mock-up of two apps built on the Work Diary Checker's rules engi
 - `driver.html`: the driver app. On first start it asks for the driver's name, vehicle registration, work option and base state. The main screen has WORK and REST buttons (plus REST IN BERTH for two-up options), a live day sheet and a table of work/rest changes with locations. Tap the registration to change vehicle; ⋯ changes the work option or base state.
 
   - WORK, REST and REST IN BERTH each need two taps: the first arms the button ("Tap again to confirm") for 3 seconds.
-  - REST can't be chosen above 20 km/h ("Stop the vehicle first"). REST IN BERTH stays available for two-up drivers.
+  - REST can't be chosen above walking pace, 7 km/h ("Stop the vehicle first"): the vehicle must be stopped, but the driver may be walking around with the phone. REST IN BERTH stays available for two-up drivers.
   - Rest alarms while on work: 30 minutes before the stretch has to end, the whole screen flashes orange with a beep and "30 minutes until next rest". At 15, 10 and 5 minutes it flashes red. Tapping the message stops it, and confirming rest clears it.
 - `manager.html`: the manager web app. It lists each driver, and for the selected driver shows:
   - three rings: work left until the next required rest, work in the current 24-hour period, and work in the last 7 days, each against the option's limit

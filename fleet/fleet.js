@@ -443,8 +443,9 @@
 
   // Alarm steps before the end of a work stretch: minutes left, and the colour the screen flashes.
   const ALARMS = [[30, 'orange'], [15, 'red'], [10, 'red'], [5, 'red']];
-  // Above this speed REST can't be chosen: the driver has to stop first. Resting in a berth is still allowed.
-  const REST_LOCK_KMH = 20;
+  // Above walking pace REST can't be chosen: the vehicle has to be stopped, though the driver may be
+  // walking around with the phone. Resting in a berth is still allowed.
+  const REST_LOCK_KMH = 7;
 
   function mountDriver(root, opts = {}) {
     let view = TODAY;
@@ -509,7 +510,7 @@
           <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
         </header>
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
-        ${speed ? `<p class="moving">Moving at ${speed} km/h</p>` : ''}
+        ${speed > REST_LOCK_KMH ? `<p class="moving">Moving at ${speed} km/h</p>` : ''}
         <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}${twoUp ? bigButton('B', 'Rest in berth', 'berth', a) : ''}</div>
         <p class="tap-hint">Tap twice to change</p>
         ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
@@ -524,7 +525,7 @@
         ${changes(a, view)}
         <div class="demo"><h3>Mock-up controls</h3>
           <p>A real app reads the speed from the phone's GPS.</p>
-          <div class="seg" role="group" aria-label="Simulated speed">${[0, 60, 100].map((v) => `<button type="button" data-speed="${v}" aria-pressed="${speed === v}">${v ? `${v} km/h` : 'Stopped'}</button>`).join('')}</div>
+          <div class="seg" role="group" aria-label="Simulated speed">${[[0, 'Stopped'], [5, 'Walking'], [15, '15 km/h'], [100, '100 km/h']].map(([v, t]) => `<button type="button" data-speed="${v}" aria-pressed="${speed === v}">${t}</button>`).join('')}</div>
           <button type="button" class="ghost" id="d-skip" ${toStop != null && toStop >= 5 ? '' : 'disabled'}>Skip to next rest alarm</button>
           ${clockOffset ? `<p>The clock is ${hm(clockOffset / 60000)} ahead. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
         </div>
