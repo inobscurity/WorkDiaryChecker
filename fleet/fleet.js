@@ -1356,12 +1356,18 @@
 
     // The screen is redrawn every 30 seconds and whenever the record changes. Whatever the driver
     // has typed or picked in a form since the last redraw is put back, with the cursor, so a
-    // redraw never loses it. Submitting a form clears this, so the saved values show.
+    // redraw never loses it. A form that saves clears this, so the saved values show; one that
+    // stops with a message (a missing date of birth, say) keeps everything typed so far.
     const edited = new Set();
+    let submitted = 0;
     const keepable = (el) => el.id && el.type !== 'file' && el.closest('form');
     root.addEventListener('input', (e) => { if (keepable(e.target)) edited.add(e.target.id); });
     root.addEventListener('change', (e) => { if (keepable(e.target)) edited.add(e.target.id); });
-    root.addEventListener('submit', () => edited.clear(), true);
+    root.addEventListener('submit', () => { submitted = Date.now(); }, true);
+    // Runs before the redraw (added below): the record changed straight after a form was sent.
+    window.addEventListener('fleet-change', () => { if (Date.now() - submitted < 2000) { edited.clear(); submitted = 0; } });
+    // Typing, or a date picker open: the timed redraw waits rather than pull the field away.
+    const typing = () => { const el = document.activeElement; return !!(el && root.contains(el) && el.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select')); };
     function render(reuse) {
       const kept = [...edited].map((id) => root.querySelector(`#${CSS.escape(id)}`)).filter(Boolean)
         .map((el) => ({ id: el.id, value: el.value, checked: el.checked }));
@@ -2229,7 +2235,7 @@
     render();
     window.addEventListener('fleet-change', render);
     window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
-    setInterval(() => { if (!sheetOpen && !document.querySelector('.cv')) render(); }, 30000);
+    setInterval(() => { if (!sheetOpen && !document.querySelector('.cv') && !typing()) render(); }, 30000);
     setInterval(() => { if (!sheetOpen) checkAlarms(); }, 5000);
     setInterval(() => {
       addReading(gpsReading());
