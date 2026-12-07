@@ -1088,7 +1088,40 @@
 
     // ---- Drawing ----
 
+    // The screen is redrawn every 30 seconds and whenever the record changes. Whatever the driver
+    // has typed or picked in a form since the last redraw is put back, with the cursor, so a
+    // redraw never loses it. Submitting a form clears this, so the saved values show.
+    const edited = new Set();
+    root.addEventListener('input', (e) => { if (e.target.id && e.target.closest('form')) edited.add(e.target.id); });
+    root.addEventListener('change', (e) => { if (e.target.id && e.target.closest('form')) edited.add(e.target.id); });
+    root.addEventListener('submit', () => edited.clear(), true);
     function render(reuse) {
+      const kept = [...edited].map((id) => root.querySelector(`#${CSS.escape(id)}`)).filter(Boolean)
+        .map((el) => ({ id: el.id, value: el.value, checked: el.checked }));
+      const active = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
+      const focus = active && active.id ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+      draw(reuse);
+      edited.clear();
+      kept.forEach((k) => {
+        const el = root.querySelector(`#${CSS.escape(k.id)}`);
+        if (!el) return;
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = k.checked;
+        else el.value = k.value;
+        edited.add(k.id);
+        // Let the form update what depends on it (the driver identifier, option fields).
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      if (focus) {
+        const el = root.querySelector(`#${CSS.escape(focus.id)}`);
+        if (el && el !== document.activeElement) {
+          el.focus({ preventScroll: true });
+          try { if (focus.start != null) el.setSelectionRange(focus.start, focus.end); } catch (e) { /* not a text field */ }
+        }
+      }
+    }
+
+    function draw(reuse) {
       const me = loadMe();
       const wrap = (html) => `<div class="drv${me && me.display === 'night' ? ' night' : ''}">${html}</div>`;
       if (!complete(me)) {
