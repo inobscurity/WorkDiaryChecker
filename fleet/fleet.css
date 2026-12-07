@@ -223,6 +223,35 @@
 .fleet .soon-btns .ghost{background:var(--bg)}
 .all-clear{margin:0;padding:12px 14px;border-radius:12px;background:var(--panel);font-weight:600;color:var(--work)}
 .soon-h{margin-top:6px;font-size:18px}
+.lim-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.lim-card{width:100%;height:100%;display:grid;gap:8px;align-content:start;text-align:left;padding:14px;border:1px solid var(--line);border-top:5px solid var(--work);border-radius:14px;background:var(--bg)}
+.lim-card:hover{box-shadow:0 4px 14px color-mix(in srgb,var(--ink) 12%,transparent)}
+.lim-card.amber{border-top-color:var(--amber);background:color-mix(in srgb,var(--amber-bg) 55%,var(--bg))}
+.lim-card.red{border-top-color:var(--red);background:color-mix(in srgb,var(--red-bg) 60%,var(--bg))}
+.lim-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.lim-name{font-size:18px}
+.pill{flex:none;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:800;color:#fff}
+.pill.s-W{background:var(--work)}
+.pill.s-R{background:var(--rest)}
+.lim-sub{color:var(--muted);font-size:12px;margin-top:-6px}
+.mrings{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.mring{position:relative;margin:0;display:grid;justify-items:center;gap:2px}
+.mring svg{width:100%;max-width:64px;aspect-ratio:1}
+.mring .ring-track{stroke-width:12}
+.mring .ring-fill{stroke-width:12}
+.mring.amber .ring-fill{stroke:var(--amber)}
+.mring.red .ring-fill{stroke:var(--red)}
+.mring.rest .ring-fill{stroke:var(--muted);opacity:.55}
+.mring.none .ring-track{stroke-dasharray:6 8}
+.mring-c{position:absolute;top:0;left:0;right:0;aspect-ratio:1;max-width:64px;margin:0 auto;display:grid;place-content:center;font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mring.amber .mring-c{color:var(--amber)}
+.mring.red .mring-c{color:var(--red)}
+.mring.none .mring-c{color:var(--muted);font-weight:400}
+.mring figcaption{font-size:11px;font-weight:700;color:var(--muted);text-align:center;white-space:nowrap}
+.lim-note{display:grid;font-weight:700;font-size:14px}
+.lim-card.amber .lim-note{color:var(--amber)}
+.lim-card.red .lim-note{color:var(--red)}
+.lim-note small{font-weight:400;font-size:12px;color:var(--muted)}
 .limits{width:100%;border-collapse:collapse;font-size:14px;min-width:620px}
 .limits th,.limits td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .limits thead th{font-size:12px;color:var(--muted);font-weight:600}

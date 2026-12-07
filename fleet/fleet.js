@@ -310,11 +310,11 @@
   // option's rules go in the first group their period fits: 8 and 9-hour rules with 11 hours,
   // 52 and 82-hour rules with 7 days, and the bus 28-day rule with 14 days.
   const LIMIT_GROUPS = [
-    { key: '5h', label: '5 hours', upTo: H(7), warn: 30 },
-    { key: '11h', label: '11 hours', upTo: H(12), warn: 60 },
-    { key: '24h', label: '24 hours', upTo: H(24), warn: 120 },
-    { key: '7d', label: '7 days', upTo: 7 * SPD, warn: 6 * 60 },
-    { key: '14d', label: '14 days', upTo: Infinity, warn: 12 * 60 },
+    { key: '5h', label: '5 hours', adj: '5-hour', upTo: H(7), warn: 30 },
+    { key: '11h', label: '11 hours', adj: '11-hour', upTo: H(12), warn: 60 },
+    { key: '24h', label: '24 hours', adj: '24-hour', upTo: H(24), warn: 120 },
+    { key: '7d', label: '7 days', adj: '7-day', upTo: 7 * SPD, warn: 6 * 60 },
+    { key: '14d', label: '14 days', adj: '14-day', upTo: Infinity, warn: 12 * 60 },
   ];
 
   // For each group: the work left (minutes, working on from now) before the first breach of any
@@ -1287,35 +1287,65 @@
       </section>`;
     }
 
-    // Drivers coming up to a limit in the 5 and 11-hour, 24-hour, 7-day and 14-day periods.
+    // Drivers coming up to a limit: a card per driver with a circle for each period (5 and
+    // 11-hour, 24-hour, 7-day and 14-day), most urgent first, so top left to bottom right.
+    const compact = (m) => {
+      const v = Math.max(0, Math.round(m));
+      if (v < 60) return `${v}m`;
+      if (v < 600) return `${Math.floor(v / 60)}h${String(v % 60).padStart(2, '0')}`;
+      return `${Math.floor(v / 60)}h`;
+    };
+    // How urgent a driver is: their closest limit as a share of its warning time (lower is more
+    // urgent; below 1 is coming up). Shorter periods only count while the driver is on work.
+    function urgency(a, lim) {
+      let u = Infinity;
+      lim.forEach((x) => {
+        if (x.left == null || (a.state !== 'W' && x.g.upTo <= H(24))) return;
+        u = Math.min(u, x.over ? -1 : x.left / x.g.warn);
+      });
+      return u;
+    }
+    function miniRing(a, x) {
+      const c = 2 * Math.PI * 52;
+      if (x.none) {
+        return `<figure class="mring none" title="No ${esc(x.g.label)} rule for this work option"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52"/></svg><div class="mring-c">—</div><figcaption>${esc(x.g.label)}</figcaption></figure>`;
+      }
+      const resting = a.state !== 'W' && x.g.upTo <= H(24);
+      const rule = x.rule || null;
+      const cap = rule ? (rule.maxWork != null ? rule.maxWork : rule.period) * SLOT_MIN : x.beyond || 1;
+      const left = x.beyond != null ? x.beyond : x.left;
+      const used = x.beyond != null ? 0.15 : Math.min(1, Math.max(0.02, 1 - left / cap));
+      const tone = x.over ? 'red' : isComingUp(a, x) ? (x.left <= x.g.warn / 2 ? 'red' : 'amber') : resting ? 'rest' : 'ok';
+      const centre = x.over ? 'Over' : x.beyond != null ? `${Math.floor(x.beyond / 60)}h+` : compact(left);
+      const title = x.beyond != null ? `${x.g.label}: no limit before the end of tomorrow` : `${x.g.label}: ${hm(left)} of work left. ${E.ruleLabel(rule)}: ${E.describeRule(rule).work}`;
+      return `<figure class="mring ${tone}" title="${esc(title)}"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52"/>
+        <circle class="ring-fill" cx="60" cy="60" r="52" stroke-dasharray="${(used * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 60 60)"/></svg>
+        <div class="mring-c">${esc(centre)}</div><figcaption>${esc(x.g.label)}</figcaption></figure>`;
+    }
+
     function soonPage(list) {
-      const rows = list.map(({ d, a }) => ({ d, a, lim: limitsAhead(a) }));
-      const alerts = [];
-      rows.forEach((r) => r.lim.forEach((x) => { if (isComingUp(r.a, x)) alerts.push({ ...r, x }); }));
-      alerts.sort((p, q) => p.x.left - q.x.left);
-      const cell = (r, x) => {
-        if (x.none) return '<td class="na">—</td>';
-        if (x.beyond != null) return `<td class="ok" title="No limit in this period is reached before the end of tomorrow, even working on from now">${Math.floor(x.beyond / 60)}h+<small>not within the record</small></td>`;
-        const tone = x.over ? 'over' : isComingUp(r.a, x) ? (x.left <= x.g.warn / 2 ? 'red' : 'amber') : 'ok';
-        return `<td class="${tone}" title="${esc(E.ruleLabel(x.rule))}: ${esc(E.describeRule(x.rule).work)}">${x.over ? 'Over now' : esc(hm(x.left))}<small>${esc(E.ruleLabel(x.rule))}</small></td>`;
+      const rows = list.map(({ d, a }) => {
+        const lim = limitsAhead(a);
+        return { d, a, lim, u: urgency(a, lim) };
+      }).sort((p, q) => p.u - q.u || p.d.name.localeCompare(q.d.name));
+      const soon = rows.filter((r) => r.u < 1).length;
+      const card = ({ d, a, lim, u }) => {
+        const flagged = lim.filter((x) => isComingUp(a, x)).sort((p, q) => p.left - q.left)[0];
+        const tone = u < 0 || (flagged && flagged.left <= flagged.g.warn / 2) ? 'red' : flagged ? 'amber' : 'ok';
+        const note = flagged
+          ? (flagged.over ? `Over a ${flagged.g.adj} limit now` : `${hm(flagged.left)} of work left in the ${flagged.g.adj} period`)
+          : 'No limits close';
+        return `<li><button type="button" class="lim-card ${tone}" data-open="${esc(d.id)}">
+          <span class="lim-head"><b class="lim-name">${esc(d.name)}</b><span class="pill s-${a.state}">${a.state === 'W' ? 'On work' : 'On rest'}</span></span>
+          <small class="lim-sub">${esc(d.rego)} · ${esc(a.pos[0])} ${esc(a.pos[1])}</small>
+          <span class="mrings">${lim.map((x) => miniRing(a, x)).join('')}</span>
+          <span class="lim-note">${esc(note)}${a.state !== 'W' ? '<small>On rest: shorter periods show work if they started now</small>' : ''}</span>
+        </button></li>`;
       };
       return `<section class="mgr-page">
-        <header class="page-head"><div><h2>Coming up to a limit</h2><p class="sub">Work each driver has left before a breach if they work on from now, in each period. Drivers on rest show what they'd have if they started now.</p></div></header>
-        ${alerts.length ? `<ul class="soon-list">${alerts.map(({ d, a, x }) => {
-          const tone = x.over || x.left <= x.g.warn / 2 ? 'red' : 'amber';
-          const d2 = E.describeRule(x.rule);
-          return `<li class="soon-card ${tone}">
-            <div class="soon-main"><p class="soon-time">${x.over ? 'Over a limit now' : `${esc(hm(x.left))} of work left`}</p>
-              <p><b>${esc(d.name)}</b> · ${esc(x.g.label)} period · ${esc(E.ruleLabel(x.rule))}: ${esc(d2.work)}</p>
-              <p class="sub">${a.state === 'W' ? `On work · reaches the limit at ${esc(wall(d.zone, x.at).text)} ${esc(d.zone)} time` : 'On rest · if they start work now'} · ${esc(d.rego)} near ${esc(a.pos[0])} ${esc(a.pos[1])}</p></div>
-            <div class="soon-btns">${callLink(d)}<button type="button" class="ghost" data-open="${esc(d.id)}">Open driver</button></div>
-          </li>`;
-        }).join('')}</ul>` : '<p class="all-clear">No drivers are close to a limit right now.</p>'}
-        <h3 class="soon-h">All drivers</h3>
-        <div class="scroll"><table class="limits"><thead><tr><th>Driver</th>${LIMIT_GROUPS.map((g) => `<th>${esc(g.label)}</th>`).join('')}</tr></thead><tbody>
-          ${rows.map((r) => `<tr><th><button type="button" class="link" data-open="${esc(r.d.id)}">${esc(r.d.name)}</button><small>${esc(stateText(r.a).split(' since')[0])} · ${esc(RULESETS[r.d.ruleset].name)}</small></th>${r.lim.map((x) => cell(r, x)).join('')}</tr>`).join('')}
-        </tbody></table></div>
-        <p class="sub">Amber when a driver on work is within 30 minutes of a 5-hour limit, 1 hour of an 11-hour limit or 2 hours of a 24-hour limit, or any driver is within 6 hours of a 7-day limit or 12 hours of a 14-day limit. Red at half that. A dash means the work option has no rule in that period.</p>
+        <header class="page-head"><div><h2>Coming up to a limit</h2><p class="sub">${soon ? `${soon} driver${soon === 1 ? '' : 's'} close to a limit.` : 'No drivers are close to a limit right now.'} Most urgent first. Each circle shows the work left before a breach in that period, working on from now. Click a driver for their full page.</p></div></header>
+        <ul class="lim-grid">${rows.map(card).join('')}</ul>
+        <p class="sub">Amber when a driver on work is within 30 minutes of a 5-hour limit, 1 hour of an 11-hour limit or 2 hours of a 24-hour limit, or any driver is within 6 hours of a 7-day limit or 12 hours of a 14-day limit. Red at half that. A dash means the work option has no rule in that period; "+" means no limit before the end of tomorrow.</p>
       </section>`;
     }
 
