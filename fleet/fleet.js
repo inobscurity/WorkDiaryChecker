@@ -227,11 +227,11 @@
 
   // The sample drivers' licences and record-keeping details (made up).
   const PEOPLE = {
-    sam: { licence: { no: '082715493', state: 'QLD' }, dob: '1984-03-11', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
-    priya: { licence: { no: '104558820', state: 'QLD' }, dob: '1990-07-26', base: 'Toowoomba QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
-    lee: { licence: { no: '17734012', state: 'NSW' }, dob: '1979-11-02', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
-    jordan: { licence: { no: '20915576', state: 'VIC' }, dob: '1988-01-19', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
-    ana: { licence: { no: '093316274', state: 'QLD' }, dob: '1975-05-30', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009', accreditation: 'BFM 70412' },
+    sam: { phoneDevice: { text: 'Apple iPhone 15', os: 'iOS 19.1' }, licence: { no: '082715493', state: 'QLD' }, dob: '1984-03-11', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
+    priya: { phoneDevice: { text: 'Samsung Galaxy S24', os: 'Android 16' }, licence: { no: '104558820', state: 'QLD' }, dob: '1990-07-26', base: 'Toowoomba QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009' },
+    lee: { phoneDevice: { text: 'Google Pixel 9', os: 'Android 16' }, licence: { no: '17734012', state: 'NSW' }, dob: '1979-11-02', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
+    jordan: { phoneDevice: { text: 'Apple iPhone 14', os: 'iOS 19.1' }, licence: { no: '20915576', state: 'VIC' }, dob: '1988-01-19', base: 'Sydney NSW', recordLocation: '6 Freight Way, Wetherill Park NSW 2164' },
+    ana: { phoneDevice: { text: 'Samsung Galaxy A55', os: 'Android 15' }, licence: { no: '093316274', state: 'QLD' }, dob: '1975-05-30', base: 'Brisbane QLD', recordLocation: '14 Depot Rd, Eagle Farm QLD 4009', accreditation: 'BFM 70412' },
   };
 
   function sampleDrivers(now) {
@@ -2031,7 +2031,7 @@
       d.events.forEach((e) => rows.push([udi(d), d.name, lic, e.type === 'W' ? 'Work' : 'Rest', iso(d.zone, e.t), entryLoc(e),
         e.place && e.place[2] != null ? e.place[2].toFixed(6) : '', e.place && e.place[3] != null ? e.place[3].toFixed(6) : '',
         e.odo != null ? e.odo : '', e.rego || '', e.co || '', optionText(d, optAt(e.t).ruleset), e.origin || 'EWD', entryNotes(e).filter((n) => !/^(Historic|External):/.test(n)).join('; '), iso(d.zone, e.created || e.t)]));
-      (d.annotations || []).filter((n) => !n.driver || n.driver === d.id).forEach((n) => rows.push([udi(d), d.name, lic, 'Authorised officer annotation', iso(d.zone, n.at != null ? n.at : n.t), '', '', '', '', '', '', '', 'EWD', `${n.officer ? `${n.officer}: ` : ''}${n.text || ''}`, iso(d.zone, n.t)]));
+      (window.FleetCV ? window.FleetCV.annotationsFor(d) : []).forEach((n) => rows.push([udi(d), d.name, lic, 'Authorised officer annotation', iso(d.zone, n.flag), n.location || '', '', '', '', '', '', '', 'EWD', `Intercepted ${iso(d.zone, n.intercept)}: ${n.text || ''}`, iso(d.zone, n.created)]));
       return `${rows.map((r) => r.map(q).join(',')).join('\r\n')}\r\n`;
     }
 
@@ -2285,14 +2285,15 @@
           <header class="mgr-head"><div><h2>${esc(a.d.name)}</h2>
             <p class="sub">${esc(a.d.rego)} · ${esc(RULESETS[a.d.ruleset].name)} · base ${esc(a.d.zone)}</p>
             ${RULESETS[a.d.ruleset].twoUp || a.d.coDriver ? `<p class="sub co-line">${a.d.coDriver ? `${coConfirmed(a.d) ? 'Two-up with' : 'Asked'} ${list.some((x) => x.d.id === a.d.coDriver.id) ? `<button type="button" class="link" data-go="${esc(a.d.coDriver.id)}">${esc(a.d.coDriver.name)}</button>` : esc(a.d.coDriver.name)}${coConfirmed(a.d) ? '' : ' to be co-driver, waiting for them to confirm'}` : 'Two-up: no co-driver chosen'}</p>` : ''}</div>
-            <p class="status s-${a.state}">${esc(stateText(a))}</p></header>
+            <div class="mgr-head-side"><p class="status s-${a.state}">${esc(stateText(a))}</p>
+              ${window.FleetCV ? `<button type="button" class="ghost cv-open" id="m-cv" title="What an NHVR authorised officer sees">${window.EWDKit.ICONS.compliance} Compliance View</button>` : ''}</div></header>
           ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
           ${rings(a)}
           ${map(a, mapWidth())}
           <div class="day-nav"><button type="button" class="icon" id="m-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
             <h3>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))} · ${esc(a.d.zone)} time</h3>
             <button type="button" class="icon" id="m-next" ${view >= TODAY ? 'disabled' : ''} aria-label="Day after">›</button></div>
-          ${sheet(a, view)}
+          ${window.FleetCV ? `<div class="mgr-sheet">${window.FleetCV.sheetHtml(a.d, a, view)}</div>` : sheet(a, view)}
           ${breachesOn(a, view).length ? `<ul class="breaches">${breachesOn(a, view).map((b) => `<li>${esc(b.message)}</li>`).join('')}</ul>` : ''}
           ${changes(a, view)}
           ${recordKeeping(a)}
@@ -2317,6 +2318,16 @@
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
       bindRecordKeeping(a);
+      const cvBtn = root.querySelector('#m-cv');
+      if (cvBtn) cvBtn.addEventListener('click', () => {
+        const id = a.d.id;
+        const now = () => drivers(nowMs());
+        const partner = a.d.coDriver && coConfirmed(a.d) ? now().find((x) => x.id === a.d.coDriver.id) : null;
+        window.FleetCV.open({
+          host: opts.host || document.body, inHost: !!opts.host, office: true,
+          record: () => now().find((x) => x.id === id) || a.d, co: partner || null, onExit: () => render(),
+        });
+      });
       checkAlarms();
     }
 

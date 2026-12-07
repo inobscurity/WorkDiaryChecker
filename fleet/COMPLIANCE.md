@@ -83,6 +83,7 @@ Status key:
 | Enter historic data from a written work diary; no other entries | Built | Only on days with no app entries, before the driver's latest app entry. Marked Historic. |
 | Advise the driver of errors (the driver corrects them) | Built | "Tell … about an error": the note appears on the driver's phone, and the record keeper sees when it was read. |
 | Last data received, faults, confirmation status | Built | |
+| The full daily sheet, and the Compliance View for an authorised officer at the record keeper's office | Built | Each driver's page shows the same daily sheet as the Compliance View, and has a Compliance View button. Annotations and reports made there are kept with that driver's record. |
 
 ## Provider, server and approval (Standards Parts 3, 5, 6, 8; Policy Framework)
 

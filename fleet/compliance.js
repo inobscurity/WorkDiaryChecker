@@ -76,14 +76,99 @@
 
   // ---- Annotations, kept with the driver's record ------------------------------------------------
 
-  function annotationsFor(d) {
-    const me = F().loadMe();
-    return ((me && me.annotations) || []).filter((n) => n.driver === d.id);
+  // This phone's driver keeps annotations and reports in their own record. Opened from the manager
+  // app for another driver, they're kept in a shared store. (A real build keeps both on the server.)
+  const SHARED = 'fleet-mockup-cv';
+  function loadShared() {
+    try { return JSON.parse(localStorage.getItem(SHARED) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function saveShared(v) {
+    try { localStorage.setItem(SHARED, JSON.stringify(v)); } catch (e) { /* kept for this visit */ }
+    window.dispatchEvent(new Event('fleet-change'));
+  }
+  const onDevice = (d) => { const me = F().loadMe(); return me && d.id === me.id ? me : null; };
+  const listFor = (d, key) => (((onDevice(d) || {})[key]) || []).concat(loadShared()[key] || []).filter((x) => x.driver === d.id);
+  function addTo(d, key, item, keepDays) {
+    const fresh = (list) => (keepDays ? list.filter((x) => F().nowMs() - x.at < keepDays * 86400000) : list).concat(item);
+    const me = onDevice(d);
+    if (me) { me[key] = fresh(me[key] || []); F().saveMe(me, { touch: key === 'annotations' }); return; }
+    const v = loadShared();
+    v[key] = fresh(v[key] || []);
+    saveShared(v);
+  }
+  const annotationsFor = (d) => listFor(d, 'annotations');
+  const reportsFor = (d) => listFor(d, 'reports');
+  // The driver's phone: this one for this phone's driver; the sample drivers have their own.
+  const deviceOf = (d) => d.phoneDevice || { text: K.device.text(), os: K.device.os };
+
+  // ---- The daily sheet (s 29), on screen ----------------------------------------------------------
+
+  // Drawn 1000 wide: a 100-wide label column and 900 for 24 hours.
+  const GX = 100;
+  const GW = 900;
+  const X = (m) => GX + (m / DAY) * GW;
+  function sheetGraph(d, m, sel) {
+    const L2 = F();
+    const esc = L2.esc;
+    const rows = { ann: [0, 24], com: [24, 48], loc: [48, 128], hrs: [128, 148], two: [148, 170], work: [170, 210], rest: [210, 250] };
+    let g = '';
+    // Row labels and lines.
+    [['Annotations', 'ann'], ['Comments', 'com'], ['Location', 'loc'], ['2-up', 'two'], ['Work', 'work'], ['Rest', 'rest']].forEach(([t, k]) => {
+      const [y0, y1] = rows[k];
+      g += `<rect x="0" y="${y0}" width="1000" height="${y1 - y0}" class="cv-row"/><text x="6" y="${(y0 + y1) / 2 + 4}" class="cv-lab">${t}</text>`;
+    });
+    for (let h = 0; h <= 24; h++) {
+      const x = X(h * 60);
+      g += `<line x1="${x}" y1="0" x2="${x}" y2="250" class="cv-grid${h % 6 ? '' : ' cv-grid6'}"/>`;
+      g += `<text x="${x}" y="${rows.hrs[0] + 15}" text-anchor="middle" class="cv-hr">${h}</text>`;
+      if (h < 24) for (const q of [15, 30, 45]) g += `<line x1="${X(h * 60 + q)}" y1="${rows.work[0]}" x2="${X(h * 60 + q)}" y2="${rows.rest[1]}" class="cv-grid-q"/>`;
+    }
+    // Blank where there is no record (before the first entry, and the rest of today).
+    if (m.startMin > 0) g += `<rect x="${X(0)}" y="${rows.two[0]}" width="${X(m.startMin) - X(0)}" height="${rows.rest[1] - rows.two[0]}" class="cv-none"/>`;
+    if (m.endMin < DAY) g += `<rect x="${X(m.endMin)}" y="${rows.two[0]}" width="${X(DAY) - X(m.endMin)}" height="${rows.rest[1] - rows.two[0]}" class="cv-none"/>`;
+    const yOf = (st) => (st === 'W' ? (rows.work[0] + rows.work[1]) / 2 : (rows.rest[0] + rows.rest[1]) / 2);
+    let p = '';
+    m.segs.forEach((s, k) => {
+      p += k ? ` L${X(s.from)} ${yOf(m.segs[k - 1].state)} L${X(s.from)} ${yOf(s.state)}` : `M${X(s.from)} ${yOf(s.state)}`;
+      p += ` L${X(s.to)} ${yOf(s.state)}`;
+    });
+    if (p) g += `<path d="${p}" class="cv-pen"/>`;
+    // Dashed line through potential non-compliance (s 29(2)(n)).
+    m.badRuns.forEach(([s0, s1]) => {
+      for (const sg of m.segs) {
+        const a0 = Math.max(s0, sg.from);
+        const a1 = Math.min(s1, sg.to);
+        if (a1 > a0) g += `<line x1="${X(a0)}" y1="${yOf(sg.state) - 7}" x2="${X(a1)}" y2="${yOf(sg.state) - 7}" class="cv-bad"/>`;
+      }
+    });
+    m.twoUp.forEach(([s0, s1]) => { g += `<line x1="${X(s0)}" y1="${(rows.two[0] + rows.two[1]) / 2}" x2="${X(s1)}" y2="${(rows.two[0] + rows.two[1]) / 2}" class="cv-two"/>`; });
+    m.comments.forEach((c) => { g += `<text x="${X(c)}" y="${rows.com[0] + 17}" text-anchor="middle" class="cv-star">★</text>`; });
+    m.annots.forEach(({ min, n }) => { g += `<circle cx="${X(min)}" cy="${(rows.ann[0] + rows.ann[1]) / 2}" r="5" class="cv-dot" data-annot="${esc(n.created)}"/>`; });
+    m.events.forEach((e) => {
+      const x = X(Math.round((e.t - m.t0) / 60000));
+      g += `<text transform="translate(${x + 4} ${rows.loc[1] - 4}) rotate(-90)" class="cv-loc">${esc(L2.entryLoc(e).slice(0, 18))}</text>`;
+    });
+    if (sel && sel.min != null) g += `<line x1="${X(sel.min)}" y1="0" x2="${X(sel.min)}" y2="250" class="cv-sel"/>`;
+    return `<svg viewBox="0 0 1000 250" class="cv-graph" role="img" aria-label="Work and rest graph for ${esc(L2.dayName(m.day))}. Select a time to see the activity.">${g}</svg>`;
+  }
+
+  // The sheet's heading, graph and totals for one day, as shown in the Compliance View and to the
+  // record keeper.
+  function sheetHtml(d, a, dayIdx, sel) {
+    const L = F();
+    const esc = L.esc;
+    const m = dayModel(d, a, dayIdx);
+    const dev = deviceOf(d);
+    const head = [['Driver Name', d.name], ['Licence', d.licence ? d.licence.no : ''], ['Registration', d.rego], ['Work Option', L.optionKind(m.option)], ['Date of Sheet', new Date(m.day * 86400000).toLocaleDateString('en-AU', { day: 'numeric', month: 'numeric', year: '2-digit', timeZone: 'UTC' })], ['Time Zone', d.zone], ['Device', dev.text], ['Operating system', dev.os]];
+    return `<dl class="cv-head">${head.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <div class="cv-graph-wrap">${sheetGraph(d, m, sel)}</div>
+      ${m.hasData ? '' : '<p class="cv-empty">No information for this day.</p>'}
+      <p class="cv-tot"><span>Total Work <b>${L.hm(m.work)}</b></span><span>Total Rest <b>${L.hm(m.rest)}</b></span></p>`;
   }
 
   // ---- The screen ----------------------------------------------------------------------------------
 
-  function open({ host, inHost, me, co, onExit }) {
+  function open({ host, inHost, co, onExit, record, office }) {
     const L = F();
     let tab = 'graph';
     let who = 'me';
@@ -100,7 +185,10 @@
     host.append(el);
     const timer = setInterval(() => { retryReports(); }, 60000);
 
-    const rec = () => (who === 'co' && co ? co : L.loadMe());
+    // `record` gives the driver's record as it is now (the manager app passes its own); `office` is
+    // opened from the manager app, where the record keeper is already signed in, so no PIN to leave.
+    const main = () => (record ? record() : L.loadMe());
+    const rec = () => (who === 'co' && co ? co : main());
     const esc = L.esc;
 
     function details(d) {
@@ -114,70 +202,18 @@
         ])}
         ${two ? `<h3>Two-up driver</h3>${kv([['Name', two.name], ['Licence number', two.licence ? two.licence.no : ''], ['State of issue', two.licence ? two.licence.state : ''], ['Work and rest option', L.optionKind(two.ruleset)]])}` : ''}
         <h3>EWD system</h3>
-        ${kv([['Approval holder', K.SYSTEM.holder], ['System name', K.SYSTEM.name], ['Version', K.SYSTEM.version], ['Device make and model', K.device.text()], ['Operating system', K.device.os]])}
+        ${kv([['Approval holder', K.SYSTEM.holder], ['System name', K.SYSTEM.name], ['Version', K.SYSTEM.version], ['Device make and model', deviceOf(d).text], ['Operating system', deviceOf(d).os]])}
       </section>`;
-    }
-
-    // The graphical summary (s 29): drawn 1000 wide, a 100-wide label column and 900 for 24 hours.
-    const GX = 100;
-    const GW = 900;
-    const X = (m) => GX + (m / DAY) * GW;
-    function graphSvg(d, m) {
-      const L2 = F();
-      const rows = { ann: [0, 24], com: [24, 48], loc: [48, 128], hrs: [128, 148], two: [148, 170], work: [170, 210], rest: [210, 250] };
-      let g = '';
-      // Row labels and lines.
-      [['Annotations', 'ann'], ['Comments', 'com'], ['Location', 'loc'], ['2-up', 'two'], ['Work', 'work'], ['Rest', 'rest']].forEach(([t, k]) => {
-        const [y0, y1] = rows[k];
-        g += `<rect x="0" y="${y0}" width="1000" height="${y1 - y0}" class="cv-row"/><text x="6" y="${(y0 + y1) / 2 + 4}" class="cv-lab">${t}</text>`;
-      });
-      for (let h = 0; h <= 24; h++) {
-        const x = X(h * 60);
-        g += `<line x1="${x}" y1="0" x2="${x}" y2="250" class="cv-grid${h % 6 ? '' : ' cv-grid6'}"/>`;
-        g += `<text x="${x}" y="${rows.hrs[0] + 15}" text-anchor="middle" class="cv-hr">${h}</text>`;
-        if (h < 24) for (const q of [15, 30, 45]) g += `<line x1="${X(h * 60 + q)}" y1="${rows.work[0]}" x2="${X(h * 60 + q)}" y2="${rows.rest[1]}" class="cv-grid-q"/>`;
-      }
-      // Blank where there is no record (before the first entry, and the rest of today).
-      if (m.startMin > 0) g += `<rect x="${X(0)}" y="${rows.two[0]}" width="${X(m.startMin) - X(0)}" height="${rows.rest[1] - rows.two[0]}" class="cv-none"/>`;
-      if (m.endMin < DAY) g += `<rect x="${X(m.endMin)}" y="${rows.two[0]}" width="${X(DAY) - X(m.endMin)}" height="${rows.rest[1] - rows.two[0]}" class="cv-none"/>`;
-      const yOf = (st) => (st === 'W' ? (rows.work[0] + rows.work[1]) / 2 : (rows.rest[0] + rows.rest[1]) / 2);
-      let p = '';
-      m.segs.forEach((s, k) => {
-        p += k ? ` L${X(s.from)} ${yOf(m.segs[k - 1].state)} L${X(s.from)} ${yOf(s.state)}` : `M${X(s.from)} ${yOf(s.state)}`;
-        p += ` L${X(s.to)} ${yOf(s.state)}`;
-      });
-      if (p) g += `<path d="${p}" class="cv-pen"/>`;
-      // Dashed line through potential non-compliance (s 29(2)(n)).
-      m.badRuns.forEach(([s0, s1]) => {
-        for (const sg of m.segs) {
-          const a0 = Math.max(s0, sg.from);
-          const a1 = Math.min(s1, sg.to);
-          if (a1 > a0) g += `<line x1="${X(a0)}" y1="${yOf(sg.state) - 7}" x2="${X(a1)}" y2="${yOf(sg.state) - 7}" class="cv-bad"/>`;
-        }
-      });
-      m.twoUp.forEach(([s0, s1]) => { g += `<line x1="${X(s0)}" y1="${(rows.two[0] + rows.two[1]) / 2}" x2="${X(s1)}" y2="${(rows.two[0] + rows.two[1]) / 2}" class="cv-two"/>`; });
-      m.comments.forEach((c) => { g += `<text x="${X(c)}" y="${rows.com[0] + 17}" text-anchor="middle" class="cv-star">★</text>`; });
-      m.annots.forEach(({ min, n }) => { g += `<circle cx="${X(min)}" cy="${(rows.ann[0] + rows.ann[1]) / 2}" r="5" class="cv-dot" data-annot="${esc(n.created)}"/>`; });
-      m.events.forEach((e) => {
-        const x = X(Math.round((e.t - m.t0) / 60000));
-        g += `<text transform="translate(${x + 4} ${rows.loc[1] - 4}) rotate(-90)" class="cv-loc">${esc(L2.entryLoc(e).slice(0, 18))}</text>`;
-      });
-      if (sel && sel.min != null) g += `<line x1="${X(sel.min)}" y1="0" x2="${X(sel.min)}" y2="250" class="cv-sel"/>`;
-      return `<svg viewBox="0 0 1000 250" class="cv-graph" role="img" aria-label="Work and rest graph for ${esc(L2.dayName(m.day))}. Select a time to see the activity.">${g}</svg>`;
     }
 
     function graphTab(d, a) {
       const m = dayModel(d, a, day);
-      const head = [['Driver Name', d.name], ['Licence', d.licence ? d.licence.no : ''], ['Registration', d.rego], ['Work Option', L.optionKind(m.option)], ['Date of Sheet', new Date(m.day * 86400000).toLocaleDateString('en-AU', { day: 'numeric', month: 'numeric', year: '2-digit', timeZone: 'UTC' })], ['Time Zone', d.zone], ['Device', K.device.text()], ['Operating system', K.device.os]];
       return `${details(d)}
         <section class="cv-sheet"><div class="cv-day">
           <button type="button" class="cv-nav" data-day="-1" ${day <= 0 ? 'disabled' : ''} aria-label="Day before">${K.ICONS.left}</button>
           <h3>${esc(L.dayName(m.day))}${day === L.TODAY ? ' (today)' : ''}</h3>
           <button type="button" class="cv-nav" data-day="1" ${day >= L.TODAY ? 'disabled' : ''} aria-label="Day after">${K.ICONS.right}</button></div>
-          <dl class="cv-head">${head.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-          <div class="cv-graph-wrap">${graphSvg(d, m)}</div>
-          ${m.hasData ? '' : '<p class="cv-empty">No information for this day.</p>'}
-          <p class="cv-tot"><span>Total Work <b>${L.hm(m.work)}</b></span><span>Total Rest <b>${L.hm(m.rest)}</b></span></p>
+          ${sheetHtml(d, a, day, sel)}
           <p class="small">Select a time on the graph to see that activity. ★ marks an entry with a comment, correction, reworded location or option change; ● an annotation; a dashed line, potential non-compliance.</p>
           ${selection(d)}
           <div class="cv-actions"><button type="button" class="ghost" id="cv-add-annot">${K.ICONS.annotate} Add an annotation${sel && sel.min != null ? ` at ${minText(sel.min)}` : ''}</button></div>
@@ -269,8 +305,7 @@
     }
 
     function reportTab(d) {
-      const me = L.loadMe();
-      const sent = ((me && me.reports) || []).filter((r) => r.driver === d.id).slice().reverse();
+      const sent = reportsFor(d).slice().reverse();
       return `<section><h3>Report transfer</h3>
         ${ack ? ackPanel(ack) : ''}
         <form class="cv-form" id="cv-report"><p>Email a report of this driver's last 28 days (as shown here, without the investigation aid) to yourself.</p>
@@ -280,7 +315,7 @@
           <p class="form-msg" role="alert">${esc(msg)}</p>
           <div class="form-buttons"><button type="submit" class="primary">${K.ICONS.report} Send report</button></div>
           <p class="small">Your address isn't shown again, here or anywhere else in the app.</p></form>
-        ${sent.length ? `<h4>Reports sent from this phone</h4><ul class="cv-list">${sent.map((r) => `<li>${esc(L.when(d.zone, r.at))}: ${esc(r.subject)} · ${r.status === 'sent' ? 'sent' : `waiting to send, trying every 15 minutes`} · transaction ID ${esc(r.status === 'sent' ? r.md5 : 'pending')}</li>`).join('')}</ul>` : ''}
+        ${sent.length ? `<h4>Reports sent${office ? '' : ' from this phone'}</h4><ul class="cv-list">${sent.map((r) => `<li>${esc(L.when(d.zone, r.at))}: ${esc(r.subject)} · ${r.status === 'sent' ? 'sent' : `waiting to send, trying every 15 minutes`} · transaction ID ${esc(r.status === 'sent' ? r.md5 : 'pending')}</li>`).join('')}</ul>` : ''}
       </section>`;
     }
 
@@ -290,7 +325,7 @@
         <dt>Transaction ID (MD5)</dt><dd class="cv-md5">${esc(r.status === 'sent' ? r.md5 : 'pending')}</dd>
         <dt>Driver name</dt><dd>${esc(r.driverName)}</dd><dt>Driver licence</dt><dd>${esc(r.licence)}</dd>
         <dt>EWD system name</dt><dd>${esc(K.SYSTEM.name)}</dd><dt>EWD system version</dt><dd>${esc(K.SYSTEM.version)}</dd>
-        <dt>Approval holder</dt><dd>${esc(K.SYSTEM.holder)}</dd><dt>Device</dt><dd>${esc(K.device.text())}</dd><dt>Operating system</dt><dd>${esc(K.device.os)}</dd></dl>
+        <dt>Approval holder</dt><dd>${esc(K.SYSTEM.holder)}</dd><dt>Device</dt><dd>${esc(r.device.text)}</dd><dt>Operating system</dt><dd>${esc(r.device.os)}</dd></dl>
         <p class="small">${r.status === 'sent' ? 'Mock-up: the email is not really sent.' : 'No connection: the report is kept and sent when there is one, trying every 15 minutes.'} ${r.url ? `<a href="${r.url}" download="${esc(r.file)}">Download the report container</a> (${Math.ceil(r.size / 1024)} KB).` : ''}</p></div>`;
     }
 
@@ -314,8 +349,8 @@
       const tabs = [['graph', 'compliance', 'Compliance View'], ['changes', 'up', 'Work and rest changes'], ['aid', 'investigate', 'Investigation aid'], ['notes', 'annotate', 'Annotations'], ['report', 'report', 'Report transfer'], ['help', 'help', 'Help']];
       const body = { graph: graphTab, changes: changesTab, aid: aidTab, notes: notesTab, report: reportTab, help: helpTab }[tab](d, a);
       el.innerHTML = `<div class="cv-card">
-        <header class="cv-top"><h2>${K.ICONS.compliance} Compliance View</h2><button type="button" class="ghost cv-exit" id="cv-exit">Exit</button></header>
-        ${co ? `<div class="seg cv-who" role="group" aria-label="Whose diary"><button type="button" data-who="me" aria-pressed="${who === 'me'}">${esc(L.loadMe().name)}</button><button type="button" data-who="co" aria-pressed="${who === 'co'}">${esc(co.name)} (two-up)</button></div>` : ''}
+        <header class="cv-top"><h2>${K.ICONS.compliance} Compliance View</h2><button type="button" class="ghost cv-exit" id="cv-exit">${office ? 'Close' : 'Exit'}</button></header>
+        ${co ? `<div class="seg cv-who" role="group" aria-label="Whose diary"><button type="button" data-who="me" aria-pressed="${who === 'me'}">${esc(main().name)}</button><button type="button" data-who="co" aria-pressed="${who === 'co'}">${esc(co.name)} (two-up)</button></div>` : ''}
         <p class="cv-driver">Showing the diary of <b>${esc(d.name)}</b>, licence ${esc(d.licence ? `${d.licence.no} (${d.licence.state})` : '')}</p>
         <nav class="cv-tabs" aria-label="Compliance View sections">${tabs.map(([k, ico, t]) => `<button type="button" data-tab="${k}"${tab === k ? ' aria-current="page"' : ''} title="${t}">${K.ICONS[ico]}<span>${t}</span></button>`).join('')}</nav>
         <div class="cv-body">${body}</div>
@@ -329,16 +364,18 @@
       el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; msg = ''; render(); el.querySelector('.cv-body').scrollTop = 0; }));
       el.querySelectorAll('[data-who]').forEach((b) => b.addEventListener('click', () => { who = b.dataset.who; sel = null; render(); }));
       el.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { day = Math.max(0, Math.min(L.TODAY, day + +b.dataset.day)); sel = null; render(); }));
-      q('#cv-exit').addEventListener('click', () => { asking = true; msg = ''; render(); const p = q('#cv-pin'); if (p) p.focus(); });
+      const close = () => { clearInterval(timer); el.remove(); onExit(); };
+      q('#cv-exit').addEventListener('click', () => {
+        if (office) { close(); return; }
+        asking = true; msg = ''; render(); const p = q('#cv-pin'); if (p) p.focus();
+      });
       const stay = q('#cv-stay');
       if (stay) stay.addEventListener('click', () => { asking = false; render(); });
       const ef = q('#cv-exit-form');
       if (ef) ef.addEventListener('submit', (e) => {
         e.preventDefault();
         if (L.pinHash(q('#cv-pin').value.trim()) !== L.loadMe().pin) { msg = 'That PIN is not right.'; render(); return; }
-        clearInterval(timer);
-        el.remove();
-        onExit();
+        close();
       });
       const svg = q('.cv-graph');
       if (svg) svg.addEventListener('click', (e) => {
@@ -371,11 +408,9 @@
         const loc = q('#an-loc').value.trim();
         if (flag == null || intercept == null || !text || !loc) { msg = 'Fill in every field.'; render(); return; }
         if (flag > L.nowMs() || flag < since28(d, a)) { msg = 'The flag has to be within the last 28 days.'; render(); return; }
-        const me = L.loadMe();
-        me.annotations = [...(me.annotations || []), { driver: d.id, flag, intercept, location: loc, text, created: L.nowMs() }];
         annotAt = null;
         msg = '';
-        L.saveMe(me);
+        addTo(d, 'annotations', { driver: d.id, flag, intercept, location: loc, text, created: L.nowMs(), at: L.nowMs() });
         render();
       });
       const rf = q('#cv-report');
@@ -385,14 +420,13 @@
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { msg = 'Enter an email address.'; render(); return; }
         msg = '';
         const made = makeReport(d, a);
-        const me = L.loadMe();
-        const offline = !!(me.sync && me.sync.offline);
+        const dev = onDevice(d);
+        const offline = !office && !!(dev && dev.sync && dev.sync.offline);
         const r = { at: L.nowMs(), driver: d.id, to, subject: q('#rp-subject').value.trim(), body: q('#rp-body').value.trim(), md5: made.md5, size: made.zip.length, status: offline ? 'pending' : 'sent', tries: 1 };
         // Kept for 28 days so it can be sent again (s 33(2)(c)).
-        me.reports = [...(me.reports || []).filter((x) => L.nowMs() - x.at < 28 * 86400000), r];
-        L.saveMe(me, { touch: false });
+        addTo(d, 'reports', r, 28);
         const url = URL.createObjectURL(new Blob([made.zip], { type: 'application/zip' }));
-        ack = { ...r, url, file: made.file, driverName: d.name, licence: d.licence ? `${d.licence.no} (${d.licence.state})` : '' };
+        ack = { ...r, url, file: made.file, device: deviceOf(d), driverName: d.name, licence: d.licence ? `${d.licence.no} (${d.licence.state})` : '' };
         render();
       });
     }
@@ -452,7 +486,7 @@
     };
     kv('Driver details', [['Driver name', d.name], ['Driver licence', d.licence ? `${d.licence.no} (${d.licence.state})` : ''], ['Unique driver identifier', L.udi(d)], ['Vehicle registration', d.rego], ['Driver base', d.base], ['Base time zone', d.zone], ['Record location', d.recordLocation], ['Work and rest option', L.optionText(d)]]);
     if (opts.co) kv('Two-up driver', [['Name', opts.co.name], ['Licence number', opts.co.licence ? opts.co.licence.no : ''], ['State of issue', opts.co.licence ? opts.co.licence.state : ''], ['Work and rest option', L.optionKind(opts.co.ruleset)]]);
-    kv('EWD system', [['Approval holder', K.SYSTEM.holder], ['System name', K.SYSTEM.name], ['Version', K.SYSTEM.version], ['Device make and model', K.device.text()], ['Operating system', K.device.os]]);
+    kv('EWD system', [['Approval holder', K.SYSTEM.holder], ['System name', K.SYSTEM.name], ['Version', K.SYSTEM.version], ['Device make and model', deviceOf(d).text], ['Operating system', deviceOf(d).os]]);
 
     // 28 daily graphs, newest last, as in the Compliance View (s 33(3)(c)).
     const GH = 118;
@@ -537,7 +571,7 @@
     const head = [['Driver Name', d.name], ['Licence', d.licence ? d.licence.no : ''], ['Registration', d.rego], ['Work Option', L.optionKind(m.option)], ['Date of Sheet', L.dayDate(m.day)], ['Time Zone', d.zone]];
     const cw = w / head.length;
     head.forEach(([k, v], i) => { pdf.text(x0 + i * cw, y0 + 6, k, 5.5, true); pdf.text(x0 + i * cw, y0 + 14, v, 7.5, false, cw - 4); });
-    pdf.text(x0, y0 + 22, `Device: ${K.device.text()} - ${K.device.os}`, 5.5);
+    pdf.text(x0, y0 + 22, `Device: ${deviceOf(d).text} - ${deviceOf(d).os}`, 5.5);
     const r = { ann: [26, 34], com: [34, 42], loc: [42, 66], hrs: [66, 74], two: [74, 82], work: [82, 94], rest: [94, 106] };
     Object.entries({ ann: 'Annotations', com: 'Comments', loc: 'Location', two: '2-up', work: 'Work', rest: 'Rest' }).forEach(([k, t]) => {
       pdf.line(x0, y0 + r[k][1], x0 + w, y0 + r[k][1], 0.25, 0.8);
@@ -577,5 +611,5 @@
     return { pdf, zip, md5: K.md5(zip), file: `${name}.zip` };
   }
 
-  window.FleetCV = { open, makeReport, reportPdf, dayModel };
+  window.FleetCV = { open, makeReport, reportPdf, dayModel, sheetHtml, annotationsFor };
 })();
