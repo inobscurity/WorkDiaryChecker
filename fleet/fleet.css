@@ -43,6 +43,10 @@
 .fleet .big.armed{outline:4px solid currentColor;outline-offset:2px;animation:arm .6s ease-in-out infinite alternate}
 .fleet .big:disabled{opacity:.45;cursor:not-allowed;border-style:dashed;transform:none}
 @keyframes arm{to{outline-offset:6px}}
+.move-prompt{margin-top:10px;padding:12px;border:2px solid var(--amber);border-radius:12px;background:var(--amber-bg);display:grid;gap:10px}
+.move-prompt p{margin:0;color:var(--ink);font-size:15px}
+.move-prompt b{color:var(--amber)}
+.fleet .move-prompt .primary{min-height:52px;font-size:18px;font-weight:800}
 .tap-hint{margin:6px 0 0;text-align:center;color:var(--muted);font-size:13px}
 .moving{margin:6px 0 0;font-weight:700;font-size:14px;color:var(--amber)}
 .demo{margin-top:20px;padding:12px;border:1px dashed var(--line);border-radius:12px;display:grid;gap:8px;font-size:14px}

@@ -576,7 +576,8 @@
     // are simulated around the speed picked in the mock-up controls, with the odd GPS jump.
     let simSpeed = 0;
     const readings = []; // { t, v } in km/h, the last SPEED_WINDOW_S seconds
-    let lockedShown = false;
+    let movingShown = false; // whether the last render saw the vehicle moving
+    let movePrompted = false; // beeped for this time moving on rest
     function addReading(v) {
       const t = Date.now();
       readings.push({ t, v });
@@ -681,6 +682,15 @@
       let dayWork = 0;
       for (let q = 0; q < SPD; q++) if (a.slots[view * SPD + q] === 'W') dayWork++;
       const twoUp = RULESETS[me.ruleset].twoUp;
+      // Above walking pace the vehicle is moving: a two-up driver on rest is in the berth, and a
+      // solo driver on rest must really be working, so the app asks them to start work.
+      const moving = avgSpeed() > REST_LOCK_KMH;
+      if (moving && a.state === 'R' && !twoUp && !movePrompted) {
+        movePrompted = true;
+        beep(true);
+        if (navigator.vibrate) try { navigator.vibrate([300, 150, 300]); } catch (e) { /* not allowed yet */ }
+      }
+      if (!moving) movePrompted = false;
       const today = breachesOn(a, TODAY);
       const lastEv = me.events[me.events.length - 1];
       const canUndo = lastEv && nowMs() - lastEv.t < 5 * 60000;
@@ -696,7 +706,8 @@
         ${me.coNote ? `<p class="co-note">${esc(me.coNote)} <button type="button" class="link" id="d-co-note">OK</button></p>` : ''}
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
-        ${restLocked('R') ? `<p class="moving">Moving at ${Math.round(avgSpeed())} km/h</p>` : ''}
+        ${moving && a.state === 'R' && !twoUp ? `<div class="move-prompt" role="alert"><p><b>Moving at <span class="d-speed">${Math.round(avgSpeed())}</span> km/h while on rest.</b> A solo driver in a moving vehicle is working.</p><button type="button" class="primary" id="d-move-work">Start work now</button></div>`
+          : moving ? `<p class="moving">Moving at <span class="d-speed">${Math.round(avgSpeed())}</span> km/h${a.state === 'R' ? ' · resting in the berth' : ''}</p>` : ''}
         <div class="btns">${bigButton('W', 'Work', 'work', a)}${bigButton('R', 'Rest', 'rest', a)}</div>
         <p class="tap-hint">Tap twice to change</p>
         ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
@@ -721,8 +732,10 @@
         <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
       </div>`;
       root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => tap(b.dataset.act, a)));
-      lockedShown = restLocked('R');
       const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener('click', fn); };
+      movingShown = moving;
+      on('#d-move-work', () => { movePrompted = false; change('W'); });
+
       // My request, answered on the co-driver's phone (simulated here).
       on('#sim-yes', () => saveWithPair(me, { ...me, coDriver: { ...me.coDriver, status: 'confirmed', at: nowMs() } }));
       on('#sim-no', () => saveMe({ ...me, coDriver: null, coNote: `${me.coDriver.name} declined your co-driver request.` }));
@@ -843,7 +856,7 @@
 
     function bigButton(act, label, cls, a) {
       const on = a.state === act;
-      const locked = restLocked(act);
+      const locked = restLocked(act) && !on;
       const arm = armed && armed.act === act && armed.until > Date.now();
       const sub = locked ? 'Stop the vehicle first' : arm ? 'Tap again to confirm' : '';
       return `<button type="button" class="big ${cls}${on ? ' on' : ''}${arm ? ' armed' : ''}" data-act="${act}"${locked ? ' disabled' : ''}${on ? ' aria-pressed="true"' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`;
@@ -1000,9 +1013,10 @@
     setInterval(() => {
       addReading(gpsReading());
       if (sheetOpen) return;
-      if (restLocked('R') !== lockedShown) render(true);
+      if ((avgSpeed() > REST_LOCK_KMH) !== movingShown) render(true);
       const g = root.querySelector('#d-gps');
       if (g) g.textContent = speedText();
+      root.querySelectorAll('.d-speed').forEach((el) => { el.textContent = Math.round(avgSpeed()); });
     }, 1000);
   }
 
