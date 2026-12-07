@@ -375,10 +375,12 @@
     const dayStart = epochAt(a.d.zone, a.day0 + dayIdx, 0);
     const dayEnd = epochAt(a.d.zone, a.day0 + dayIdx + 1, 0);
     const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
-    if (!rows.length) return '<p class="empty">No work or rest changes on this day.</p>';
+    const notes = (a.d.coLog || []).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
+    if (!rows.length && !notes.length) return '<p class="empty">No work or rest changes on this day.</p>';
+    const all = rows.concat(notes).sort((x, y) => x.t - y.t);
     const label = { W: 'Start work', R: 'Start rest', B: 'Rest in berth' };
     return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th></tr></thead><tbody>
-      ${rows.map((e) => `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td></tr>`).join('')}
+      ${all.map((e) => e.note ? `<tr class="c-N"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="3">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   }
 
@@ -455,6 +457,49 @@
   const coConfirmed = (d) => !!(d && d.coDriver && d.coDriver.status !== 'pending');
   // The two-up option that goes with a solo one, for a driver who accepts a co-driver request.
   const TWO_UP_OF = { 'standard-solo': 'standard-two-up', 'standard-bus': 'standard-bus-two-up', 'bfm-solo': 'bfm-two-up' };
+
+  // When this device's driver and a fleet driver have confirmed a two-up pairing, it shows in the
+  // other driver's record too: their co-driver, their vehicle, a line in their changes, and the
+  // co-driver's name on their changes from then on. (A real build keeps both records on the server.)
+  function linkPartner(list, me) {
+    if (!me) return list;
+    // Pairings that have ended stay in the other driver's record, with their own line.
+    (me.coLog || []).filter((n) => n.id && n.start != null).forEach((n) => {
+      const d = list.find((x) => x.id === n.id);
+      if (!d) return;
+      d.events = d.events.map((e) => (e.t >= n.start && e.t < n.t ? { ...e, co: me.name, rego: me.rego } : e));
+      d.coLog = [...(d.coLog || []), { t: n.start, text: `Two-up with ${me.name} confirmed` }, { t: n.t, text: `Two-up with ${me.name} ended` }];
+    });
+    if (!coConfirmed(me)) return list;
+    const at = me.coDriver.at || 0;
+    const d = list.find((x) => x.id === me.coDriver.id);
+    if (!d) return list;
+    list.forEach((x) => {
+      // Their earlier partner is now on their own.
+      if (x !== d && x.coDriver && x.coDriver.id === d.id) {
+        x.coDriver = null;
+        x.events = x.events.map((e) => (e.t >= at ? { ...e, co: undefined } : e));
+        x.coLog = [...(x.coLog || []), { t: at, text: `Two-up with ${d.name} ended` }];
+      }
+    });
+    d.coDriver = { id: 'me', name: me.name, status: 'confirmed', at };
+    d.rego = me.rego;
+    d.events = d.events.map((e) => (e.t >= at ? { ...e, co: me.name, rego: me.rego } : e));
+    d.coLog = [...(d.coLog || []), { t: at, text: `Two-up with ${me.name} confirmed` }];
+    return list;
+  }
+  function pairLog(me, next) {
+    const log = [...(me.coLog || [])];
+    const was = coConfirmed(me) ? me.coDriver : null;
+    const now = coConfirmed(next) ? next.coDriver : null;
+    if (was && (!now || now.id !== was.id)) log.push({ t: nowMs(), text: `Two-up with ${was.name} ended`, id: was.id, start: was.at });
+    if (now && (!was || now.id !== was.id)) log.push({ t: now.at, text: `Two-up with ${now.name} confirmed`, id: now.id });
+    return log;
+  }
+  // Save a change to this device's driver, with a line in the changes for a pairing that starts or ends.
+  function saveWithPair(me, next) {
+    saveMe({ ...next, coLog: pairLog(me, next) });
+  }
 
   // The request a co-driver sees on their phone.
   function inviteCard(from, rego, ruleset, ids) {
@@ -535,11 +580,17 @@
 
     // The fleet's other drivers, for choosing a two-up co-driver.
     function fleetDrivers(me) {
-      return sampleDrivers(nowMs()).filter((d) => !me || d.name !== me.name);
+      return linkPartner(sampleDrivers(nowMs()), me).filter((d) => !me || d.name !== me.name);
     }
     function coOptions(me) {
       const cur = me && me.coDriver ? me.coDriver.id : '';
       return `<option value="">Not chosen yet</option>${fleetDrivers(me).map((d) => `<option value="${esc(d.id)}"${d.id === cur ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}`;
+    }
+
+    // The two-up option a solo co-driver would switch to on confirming.
+    function partnerSwitch(me) {
+      const d = fleetDrivers(me).find((x) => x.id === me.coDriver.id);
+      return d && !RULESETS[d.ruleset].twoUp ? (TWO_UP_OF[d.ruleset] || 'standard-two-up') : null;
     }
 
     function coPicker(me) {
@@ -547,7 +598,7 @@
       const cur = me.coDriver ? me.coDriver.id : '';
       const items = fleetDrivers(me).map((d) => {
         const x = analyse(d, now);
-        const paired = d.coDriver && d.coDriver.name !== me.name ? `Two-up with ${d.coDriver.name}` : RULESETS[d.ruleset].twoUp ? 'Two-up' : 'Solo';
+        const paired = d.coDriver ? (d.coDriver.id === 'me' ? 'Two-up with you' : `Two-up with ${d.coDriver.name}`) : RULESETS[d.ruleset].twoUp ? 'Two-up' : 'Solo';
         return `<li><button type="button" class="co-item${d.id === cur ? ' sel' : ''}" data-co="${esc(d.id)}"${d.id === cur ? ' aria-pressed="true"' : ''}>
           <span class="dot s-${x.state}"></span>
           <span class="who"><b>${esc(d.name)}</b><small>${esc(d.rego)} · ${esc(paired)}</small></span>
@@ -563,10 +614,10 @@
       const me = loadMe();
       if (me && sheetOpen === 'codriver') {
         root.innerHTML = `<div class="drv">${coPicker(me)}</div>`;
-        const pick = (co) => { sheetOpen = null; saveMe({ ...me, coDriver: co }); };
+        const pick = (co) => { sheetOpen = null; saveWithPair(me, { ...me, coDriver: co }); };
         root.querySelectorAll('[data-co]').forEach((b) => b.addEventListener('click', () => {
           const d = fleetDrivers(me).find((x) => x.id === b.dataset.co);
-          pick({ id: d.id, name: d.name, status: 'pending', at: Date.now() });
+          pick({ id: d.id, name: d.name, status: 'pending', at: nowMs() });
         }));
         const clear = root.querySelector('#co-clear');
         if (clear) clear.addEventListener('click', () => pick(null));
@@ -624,7 +675,7 @@
           <p class="gps" id="d-gps">${speedText()}</p>
           <button type="button" class="ghost" id="d-skip" ${toStop != null && toStop >= 5 ? '' : 'disabled'}>Skip to next rest alarm</button>
           <h3>Co-driver requests</h3>
-          ${twoUp && me.coDriver && me.coDriver.status === 'pending' ? `<p>On ${esc(me.coDriver.name)}'s phone:</p>${inviteCard(me.name, me.rego, null, 'sim')}` : `<p>See the request a co-driver gets, as if another driver chose you.</p><button type="button" class="ghost" id="d-invite"${me.coInvite ? ' disabled' : ''}>Get a co-driver request</button>`}
+          ${twoUp && me.coDriver && me.coDriver.status === 'pending' ? `<p>On ${esc(me.coDriver.name)}'s phone:</p>${inviteCard(me.name, me.rego, partnerSwitch(me), 'sim')}` : `<p>See the request a co-driver gets, as if another driver chose you.</p><button type="button" class="ghost" id="d-invite"${me.coInvite ? ' disabled' : ''}>Get a co-driver request</button>`}
           ${clockOffset ? `<p>The clock is ${hm(clockOffset / 60000)} ahead. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
         </div>
         <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
@@ -633,7 +684,7 @@
       lockedShown = restLocked('R');
       const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener('click', fn); };
       // My request, answered on the co-driver's phone (simulated here).
-      on('#sim-yes', () => saveMe({ ...me, coDriver: { ...me.coDriver, status: 'confirmed', at: Date.now() } }));
+      on('#sim-yes', () => saveWithPair(me, { ...me, coDriver: { ...me.coDriver, status: 'confirmed', at: nowMs() } }));
       on('#sim-no', () => saveMe({ ...me, coDriver: null, coNote: `${me.coDriver.name} declined your co-driver request.` }));
       on('#d-co-note', () => saveMe({ ...me, coNote: null }));
       // A request to me from another driver (simulated here).
@@ -649,7 +700,7 @@
       on('#inv-yes', () => {
         const inv = me.coInvite;
         const ruleset = RULESETS[me.ruleset].twoUp ? me.ruleset : (TWO_UP_OF[me.ruleset] || 'standard-two-up');
-        saveMe({ ...me, ruleset, rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: Date.now() } });
+        saveWithPair(me, { ...me, ruleset, rego: inv.rego, coInvite: null, coNote: null, coDriver: { id: inv.id, name: inv.name, status: 'confirmed', at: nowMs() } });
       });
       on('#inv-no', () => saveMe({ ...me, coInvite: null }));
       root.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { simSpeed = +b.dataset.speed; render(true); }));
@@ -658,6 +709,8 @@
       if (clk) clk.addEventListener('click', () => {
         // Changes made in the skipped-ahead time haven't happened yet, so they go.
         me.events = me.events.filter((e) => e.t <= Date.now());
+        me.coLog = (me.coLog || []).filter((n) => n.t <= Date.now());
+        if (me.coDriver && me.coDriver.at > Date.now()) me.coDriver = null;
         setClock(0);
         fired.clear();
         hideAlarm();
@@ -874,13 +927,14 @@
           const id = RULESETS[next.ruleset].twoUp ? v('#f-co') : '';
           const d = id && fleetDrivers(next).find((x) => x.id === id);
           const same = d && me && me.coDriver && me.coDriver.id === d.id;
-          next.coDriver = d ? (same ? me.coDriver : { id: d.id, name: d.name, status: 'pending', at: Date.now() }) : null;
+          next.coDriver = d ? (same ? me.coDriver : { id: d.id, name: d.name, status: 'pending', at: nowMs() }) : null;
         }
         if (!me && root.querySelector('#f-sample').checked) {
           next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, nowMs(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
         }
         sheetOpen = null;
-        saveMe(next);
+        if (me) saveWithPair(me, next);
+        else saveMe(next);
       });
     }
 
@@ -912,8 +966,8 @@
     }
 
     function drivers(now) {
-      const list = sampleDrivers(now);
       const me = loadMe();
+      const list = linkPartner(sampleDrivers(now), me);
       if (me) list.unshift({ ...me, device: true });
       return list;
     }
@@ -938,7 +992,7 @@
           <button type="button" class="link back" id="m-back">‹ All drivers</button>
           <header class="mgr-head"><div><h2>${esc(a.d.name)}</h2>
             <p class="sub">${esc(a.d.rego)} · ${esc(RULESETS[a.d.ruleset].name)} · base ${esc(a.d.zone)}</p>
-            ${RULESETS[a.d.ruleset].twoUp ? `<p class="sub co-line">${a.d.coDriver ? `${coConfirmed(a.d) ? 'Two-up with' : 'Asked'} ${list.some((x) => x.d.id === a.d.coDriver.id) ? `<button type="button" class="link" data-go="${esc(a.d.coDriver.id)}">${esc(a.d.coDriver.name)}</button>` : esc(a.d.coDriver.name)}${coConfirmed(a.d) ? '' : ' to be co-driver, waiting for them to confirm'}` : 'Two-up: no co-driver chosen'}</p>` : ''}</div>
+            ${RULESETS[a.d.ruleset].twoUp || a.d.coDriver ? `<p class="sub co-line">${a.d.coDriver ? `${coConfirmed(a.d) ? 'Two-up with' : 'Asked'} ${list.some((x) => x.d.id === a.d.coDriver.id) ? `<button type="button" class="link" data-go="${esc(a.d.coDriver.id)}">${esc(a.d.coDriver.name)}</button>` : esc(a.d.coDriver.name)}${coConfirmed(a.d) ? '' : ' to be co-driver, waiting for them to confirm'}` : 'Two-up: no co-driver chosen'}</p>` : ''}</div>
             <p class="status s-${a.state}">${esc(stateText(a))}</p></header>
           ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
           ${rings(a)}

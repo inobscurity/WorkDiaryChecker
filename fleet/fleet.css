@@ -143,6 +143,7 @@
 .changes td.t{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
 .changes td:nth-child(2){white-space:nowrap}
 .changes tr.c-W td:nth-child(2){color:var(--work);font-weight:600}
+.changes tr.c-N td:nth-child(2){color:var(--work);font-weight:600;font-style:italic;white-space:normal}
 .changes tr.c-R td:nth-child(2),.changes tr.c-B td:nth-child(2){color:var(--rest);font-weight:600}
 .empty{color:var(--muted);font-size:14px}
 
