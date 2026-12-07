@@ -252,7 +252,15 @@
       // Their phones sent their record a few minutes ago, and they confirmed each day up to today.
       sync: { lastSent: now - (2 + i * 3) * 60000 },
       confirmedTo: epochAt(d.zone, wall(d.zone, now).day, 0),
-    }));
+    })).map((d) => {
+      // A few defect reports and a roadside compliance check, so the manager pages have some.
+      const at = (h) => { const t = Math.round((now - h * 3600000) / 60000) * 60000; const e = d.events.filter((x) => x.t <= t).pop(); return { t, place: e ? e.place.slice(0, 4) : null, odo: e ? e.odo : null }; };
+      const x = {};
+      if (d.id === 'priya') { const w = at(5); x.defects = [{ id: 'df-priya-1', t: w.t, rego: d.rego, part: 'Tyres and wheels', severity: 'major', text: 'Inner rear tyre on the trailer losing pressure. Checked and topped up.', place: w.place, odo: w.odo, status: 'open' }]; }
+      if (d.id === 'ana') { const w = at(60); x.defects = [{ id: 'df-ana-1', t: w.t, rego: d.rego, part: 'Lights and indicators', severity: 'minor', text: 'Left marker light out.', place: w.place, odo: w.odo, status: 'fixed', fixedAt: w.t + 20 * 3600000, fixNote: 'Globe replaced at the depot' }]; }
+      if (d.id === 'lee') { const w = at(74); x.cvChecks = [{ id: 'cv-lee-1', t: w.t, end: w.t + 18 * 60000, place: w.place, rego: d.rego }]; }
+      return { ...d, ...x };
+    });
   }
 
   // ---- Working out the record ---------------------------------------------------------------
@@ -567,13 +575,19 @@
     const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
     const optionNotes = (a.d.optionLog || []).map((h) => ({ t: h.t, text: `Work option changed to ${RULESETS[h.ruleset].name}` }));
     const removed = (a.d.removed || []).map((e) => ({ t: e.t, text: `Entry removed: start ${e.type === 'W' ? 'work' : 'rest'} at ${wall(a.d.zone, e.t).text}, ${entryLoc(e)}. Driver's comment: ${e.removeComment}` }));
-    const notes = (a.d.coLog || []).concat(optionNotes, a.d.notes || [], removed).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
+    const placeText = (p) => (p && p[0] ? `${p[0]} ${p[1]}`.trim() + (p[2] != null ? ` (${p[2].toFixed(5)}, ${p[3].toFixed(5)})` : '') : 'location not available');
+    const checks = [];
+    (a.d.cvChecks || []).forEach((c) => {
+      checks.push({ t: c.t, text: `Compliance check: Compliance View opened at ${placeText(c.place)}`, check: true });
+      if (c.end) checks.push({ t: c.end, text: `Compliance check ended: Compliance View closed after ${hm(Math.max(1, Math.round((c.end - c.t) / 60000)))}`, check: true });
+    });
+    const notes = (a.d.coLog || []).concat(optionNotes, a.d.notes || [], removed, checks).filter((n) => n.t >= dayStart && n.t < dayEnd).map((n) => ({ ...n, note: true }));
     if (!rows.length && !notes.length) return '<p class="empty">No work or rest changes on this day.</p>';
     const all = rows.concat(notes).sort((x, y) => x.t - y.t);
     const label = { W: 'Start work', R: 'Start rest' };
     const fix = opts.fix || (() => false);
     return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>Odometer</th><th>${rows.some((e) => e.co) ? 'Vehicle, co-driver' : 'Vehicle'}</th>${opts.fix ? '<th><span class="vh">Correct</span></th>' : ''}</tr></thead><tbody>
-      ${all.map((e) => e.note ? `<tr class="c-N"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="${opts.fix ? 5 : 4}">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}${e.origin && e.origin !== 'EWD' ? ' c-hist' : ''}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(entryLoc(e))}${entryNotes(e).map((n) => `<small class="note">${esc(n)}</small>`).join('')}</td><td class="num">${e.odo != null ? `${Number(e.odo).toLocaleString('en-AU')} km` : '—'}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td>${opts.fix ? `<td>${fix(e) ? `<button type="button" class="link" data-fix="${esc(e.id)}">Correct</button>` : ''}</td>` : ''}</tr>`).join('')}
+      ${all.map((e) => e.note ? `<tr class="c-N${e.check ? ' c-check' : ''}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td colspan="${opts.fix ? 5 : 4}">${esc(e.text)}</td></tr>` : `<tr class="c-${e.type}${e.origin && e.origin !== 'EWD' ? ' c-hist' : ''}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}${e.co ? `<small class="co co-m">with ${esc(e.co)}</small>` : ''}</td><td>${esc(entryLoc(e))}${entryNotes(e).map((n) => `<small class="note">${esc(n)}</small>`).join('')}</td><td class="num">${e.odo != null ? `${Number(e.odo).toLocaleString('en-AU')} km` : '—'}</td><td>${esc(e.rego || '')}${e.co ? `<small class="co">with ${esc(e.co)}</small>` : ''}</td>${opts.fix ? `<td>${fix(e) ? `<button type="button" class="link" data-fix="${esc(e.id)}">Correct</button>` : ''}</td>` : ''}</tr>`).join('')}
     </tbody></table></div>`;
   }
 
@@ -755,6 +769,13 @@
 
   // Faults the driver can report: those the app can't detect itself (EWD Standards s 9(1)(b)), and a
   // lost, stolen or destroyed phone.
+  // Vehicle defects the driver reports (not part of the work diary, so not in the Compliance View).
+  const DEFECT_PARTS = ['Brakes', 'Tyres and wheels', 'Lights and indicators', 'Steering and suspension', 'Coupling and towing', 'Load restraint', 'Mirrors, windscreen and wipers', 'Engine, leaks and fluids', 'Body, doors and cabin', 'Gauges and warning lights', 'Other'];
+  const DEFECT_LEVELS = {
+    minor: 'Minor: fix at the next service',
+    major: 'Needs fixing soon: drive with care',
+    unsafe: "Unsafe: don't drive the vehicle",
+  };
   const FAULT_KINDS = {
     power: 'Power supply failure',
     equipment: 'Communications or display equipment failure',
@@ -1050,6 +1071,19 @@
         <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div></form>`;
     }
 
+    function defectSheet(me) {
+      const mine = (me.defects || []).slice().reverse().slice(0, 6);
+      return `<form class="sheet-form" id="defect-form"><h2>Report a vehicle defect</h2>
+        <label>Vehicle<input id="df-rego" required maxlength="10" value="${esc(me.rego)}"></label>
+        <label>What part<select id="df-part">${DEFECT_PARTS.map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
+        <fieldset class="radios"><legend>How serious</legend>${Object.entries(DEFECT_LEVELS).map(([k, t], i) => `<label><input type="radio" name="df-level" value="${k}"${i === 1 ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</fieldset>
+        <label>What's wrong<textarea id="df-text" rows="3" maxlength="400" required placeholder="e.g. Inner rear tyre on the trailer losing pressure"></textarea></label>
+        <p class="small">The time, your location and the odometer are added, and your record keeper is told straight away.</p>
+        <div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Send report</button></div>
+        ${mine.length ? `<h3>Your reports</h3><ul class="df-list">${mine.map((x) => `<li><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span><small>${esc(when(me.zone, x.t))} · ${x.status === 'fixed' ? `fixed ${esc(when(me.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}` : 'open'}</small><p>${esc(x.text)}</p></li>`).join('')}</ul>` : ''}
+      </form>`;
+    }
+
     function privacySheet() {
       return `<div class="sheet-form"><h2>How your information is used</h2>
         <p>This app is an electronic work diary. It records your work and rest changes with the time, the GPS location and the place name, the odometer and the vehicle, against your unique driver identifier.</p>
@@ -1069,7 +1103,8 @@
         <li><button type="button" data-go="confirm"${unconfirmed(me).length ? '' : ' disabled'}>Confirm my record${unconfirmed(me).length ? '' : ' <small>nothing to confirm</small>'}</button></li>
         <li><button type="button" data-go="vehicle">Change vehicle</button></li>
         <li><button type="button" data-go="settings">My details and work option</button></li>
-        <li><button type="button" data-go="fault">Report a fault</button></li>
+        <li><button type="button" data-go="defect">Report a vehicle defect</button></li>
+        <li><button type="button" data-go="fault">Report a fault with this app or phone</button></li>
         <li><button type="button" data-go="display">Display: ${night ? 'night (dark)' : 'day (bright)'} <small>tap to switch</small></button></li>
         <li><button type="button" data-go="privacy">How my information is used</button></li>
         <li><button type="button" data-go="signout">Sign out</button></li>
@@ -1141,7 +1176,7 @@
           setup: () => setupForm(me, 'settings'), vehicle: () => setupForm(me, 'vehicle'), settings: () => setupForm(me, 'settings'),
           codriver: () => coPicker(me), menu: () => menuSheet(me), confirm: () => confirmSheet(me), add: () => addSheet(me),
           fix: () => fixSheet(me, sheetOpen.slice(4)), twoup: () => twoUpSheet(me), signout: () => signOutSheet(me),
-          fault: () => faultSheet(me), privacy: () => privacySheet(me),
+          fault: () => faultSheet(me), defect: () => defectSheet(me), privacy: () => privacySheet(me),
         }[kind];
         if (html) {
           root.innerHTML = wrap(html());
@@ -1190,6 +1225,7 @@
         ${mgrNote.map((n) => `<div class="mgr-note"><p><b>From ${esc(n.from)}:</b> ${esc(n.text)}</p><button type="button" class="link" data-seen="${n.t}">OK</button></div>`).join('')}
         ${due.length ? `<div class="confirm-due"><p><b>Confirm your record</b> for ${due.map((d) => esc(dayName(d))).join(', ')}.</p><button type="button" class="primary" id="d-confirm">Confirm</button></div>` : ''}
         ${me.coInvite ? inviteCard(me.coInvite.name, me.coInvite.rego, RULESETS[me.ruleset].twoUp ? null : (TWO_UP_OF[me.ruleset] || 'standard-two-up'), 'inv') : ''}
+        ${(me.defects || []).filter((x) => x.status !== 'fixed' && x.rego === me.rego).map((x) => `<p class="df-banner df-${x.severity}">Open defect on ${esc(x.rego)}: ${esc(x.part)}${x.severity === 'unsafe' ? ". Don't drive until it's fixed." : ''}</p>`).join('')}
         ${me.coNote ? `<p class="co-note">${esc(me.coNote)} <button type="button" class="link" id="d-co-note">OK</button></p>` : ''}
         ${twoUp ? `<button type="button" class="co-row${coConfirmed(me) ? '' : me.coDriver ? ' wait' : ' none'}" id="d-co"><span class="co-who">${coConfirmed(me) ? `Two-up with <b>${esc(me.coDriver.name)}</b>` : me.coDriver ? `Waiting for <b>${esc(me.coDriver.name)}</b> to confirm` : '<b>Choose your co-driver</b>'}</span><span class="co-go">Change ›</span></button>` : ''}
         <p class="status s-${a.state}">${esc(stateText(a))}</p>
@@ -1388,6 +1424,18 @@
         });
         return;
       }
+      if (kind === 'defect') {
+        root.querySelector('#defect-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const last = me.events[me.events.length - 1];
+          const severity = root.querySelector('[name=df-level]:checked').value;
+          const rego = val('#df-rego').toUpperCase();
+          me.defects = [...(me.defects || []), { id: newId(), t: nowMs(), rego, part: val('#df-part'), severity, text: val('#df-text'), place: herePlace(me), odo: last && last.odo != null ? last.odo : null, status: 'open' }];
+          me.coNote = severity === 'unsafe' ? `Defect report sent to your record keeper. Don't drive ${rego} until it's fixed.` : 'Defect report sent to your record keeper.';
+          sheetOpen = null;
+          saveMe(me);
+        });
+      }
       if (kind === 'fault') {
         root.querySelector('#fault-form').addEventListener('submit', (e) => {
           e.preventDefault();
@@ -1560,12 +1608,34 @@
 
     // The Compliance View, for an authorised officer (EWD Standards s 16, Part 4). It covers the app
     // until the driver signs back out of it with their PIN.
+    // Where the phone is now (the simulated GPS position), or blank with no GPS.
+    function herePlace(me) {
+      if (!gpsOn) return ['', '', null, null];
+      const p = analyse(me, nowMs()).pos;
+      return [p[0], p[1], p[2], p[3]];
+    }
+
+    // Opening the Compliance View is a compliance check: when and where it starts and ends goes to
+    // the record keeper, who gets an alert.
     function openCV() {
       const me = loadMe();
       if (!me || !window.FleetCV) return;
       hideAlarm();
       const co = coConfirmed(me) ? linkPartner(sampleDrivers(nowMs()), me).find((d) => d.id === me.coDriver.id) : null;
-      window.FleetCV.open({ host: opts.host || document.body, inHost: !!opts.host, me, co, onExit: () => render() });
+      const check = { id: newId(), t: nowMs(), place: herePlace(me), rego: me.rego };
+      me.cvChecks = [...(me.cvChecks || []), check];
+      saveMe(me);
+      window.FleetCV.open({
+        host: opts.host || document.body, inHost: !!opts.host, co,
+        onExit: () => {
+          const m = loadMe();
+          if (m) {
+            m.cvChecks = (m.cvChecks || []).map((c) => (c.id === check.id ? { ...c, end: nowMs(), endPlace: herePlace(m) } : c));
+            saveMe(m);
+          }
+          render();
+        },
+      });
     }
 
     // ---- Two taps to change, and no REST while moving ----
@@ -1977,6 +2047,74 @@
 
     // Entries the record keeper made from a written work diary, for the sample drivers. (This
     // device's driver keeps them in their own record, so they show in the Compliance View too.)
+    // Defects the record keeper has marked fixed, for the sample drivers.
+    const FIXES = 'fleet-mockup-defect-fixes';
+    function loadFixes() {
+      try { return JSON.parse(localStorage.getItem(FIXES) || '{}') || {}; } catch (e) { return {}; }
+    }
+    function markFixed(d, id, note) {
+      const fix = { status: 'fixed', fixedAt: nowMs(), fixNote: note };
+      if (d.device) {
+        const me = loadMe();
+        me.defects = (me.defects || []).map((x) => (x.id === id ? { ...x, ...fix } : x));
+        saveMe(me, { touch: false });
+        return;
+      }
+      const f = loadFixes();
+      f[id] = fix;
+      try { localStorage.setItem(FIXES, JSON.stringify(f)); } catch (e) { /* kept for this visit */ }
+      render();
+    }
+
+    // Alerts for the record keeper: a compliance check starting or ending on a driver's phone, and a
+    // new vehicle defect. What's there when the console opens is taken as already seen.
+    const seen = new Set();
+    let primed = false;
+    const notices = []; // { key, id, title, text, tone }, newest last
+    let noticeEl = null;
+    const placeName = (p) => (p && p[0] ? `${p[0]} ${p[1]}`.trim() : 'location not available');
+    function findNotices(list) {
+      const fresh = [];
+      list.forEach(({ d }) => {
+        (d.cvChecks || []).forEach((c) => {
+          const k1 = `cv:${d.id}:${c.id}`;
+          if (!seen.has(k1)) { seen.add(k1); fresh.push({ key: k1, id: d.id, tone: 'check', title: 'Compliance check', text: `${d.name}'s phone was put in the Compliance View at ${wall(d.zone, c.t).text} ${d.zone} time, at ${placeName(c.place)}. An authorised officer is checking their diary.` }); }
+          const k2 = `${k1}:end`;
+          if (c.end && !seen.has(k2)) { seen.add(k2); fresh.push({ key: k2, id: d.id, tone: 'done', title: 'Compliance check ended', text: `${d.name}'s phone left the Compliance View at ${wall(d.zone, c.end).text} ${d.zone} time, after ${hm(Math.max(1, Math.round((c.end - c.t) / 60000)))}.` }); }
+        });
+        (d.defects || []).forEach((x) => {
+          const k = `df:${d.id}:${x.id}`;
+          if (!seen.has(k)) { seen.add(k); fresh.push({ key: k, id: d.id, tone: x.severity === 'unsafe' ? 'bad' : 'defect', title: `Vehicle defect: ${x.rego}`, text: `${d.name} reported ${x.part.toLowerCase()} (${DEFECT_LEVELS[x.severity].split(':')[0].toLowerCase()}) at ${wall(d.zone, x.t).text}, near ${placeName(x.place)}: "${x.text}"` }); }
+        });
+      });
+      if (!primed) { primed = true; return; }
+      if (!fresh.length) return;
+      notices.push(...fresh);
+      beep(fresh.some((n) => n.tone === 'bad'));
+      showNotices();
+    }
+    function showNotices() {
+      if (!notices.length) { if (noticeEl) noticeEl.remove(); noticeEl = null; return; }
+      if (!noticeEl) {
+        noticeEl = document.createElement('div');
+        noticeEl.className = `mgr-notices${opts.host ? ' in-host' : ''}`;
+        noticeEl.setAttribute('role', 'alert');
+        (opts.host || document.body).append(noticeEl);
+      }
+      noticeEl.innerHTML = notices.slice(-4).reverse().map((n) => `<div class="notice n-${n.tone}"><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p>
+        <div class="notice-btns"><button type="button" class="ghost" data-n-open="${esc(n.key)}">Open driver</button><button type="button" class="primary" data-n-ok="${esc(n.key)}">OK</button></div></div>`).join('')
+        + (notices.length > 4 ? `<p class="notice-more">${notices.length - 4} more</p>` : '');
+      const drop = (key) => { const i = notices.findIndex((n) => n.key === key); if (i >= 0) notices.splice(i, 1); showNotices(); };
+      noticeEl.querySelectorAll('[data-n-ok]').forEach((b) => b.addEventListener('click', () => drop(b.dataset.nOk)));
+      noticeEl.querySelectorAll('[data-n-open]').forEach((b) => b.addEventListener('click', () => {
+        const n = notices.find((x) => x.key === b.dataset.nOpen);
+        drop(b.dataset.nOpen);
+        if (!n) return;
+        selected = n.id; view = TODAY; page = n.key.startsWith('df:') ? 'defects' : 'drivers'; root.dataset.detail = 'on'; rkOpen = '';
+        render();
+      }));
+    }
+
     const HIST = 'fleet-mockup-historic';
     function loadHist() {
       try { return JSON.parse(localStorage.getItem(HIST) || '{}') || {}; } catch (e) { return {}; }
@@ -1988,14 +2126,18 @@
     function drivers(now) {
       const me = loadMe();
       const hist = loadHist();
+      const fixes = loadFixes();
       const list = linkPartner(sampleDrivers(now), me)
-        .map((d) => (hist[d.id] ? { ...d, events: d.events.concat(hist[d.id]).sort((x, y) => x.t - y.t) } : d));
+        .map((d) => (hist[d.id] ? { ...d, events: d.events.concat(hist[d.id]).sort((x, y) => x.t - y.t) } : d))
+        .map((d) => (d.defects ? { ...d, defects: d.defects.map((x) => (fixes[x.id] ? { ...x, ...fixes[x.id] } : x)) } : d));
       if (me) {
         // The manager sees only what the phone has sent. With no signal, newer entries wait on the
         // phone until it reconnects (EWD Standards s 19(3)).
         const s = me.sync || {};
-        const got = s.offline ? me.events.filter((e) => (e.created || e.t) <= (s.lastSent || 0)) : me.events;
-        list.unshift({ ...me, events: got, held: me.events.length - got.length, device: true });
+        const sent = (t) => !s.offline || t <= (s.lastSent || 0);
+        const got = me.events.filter((e) => sent(e.created || e.t));
+        const checks = (me.cvChecks || []).filter((c) => sent(c.t)).map((c) => (c.end && !sent(c.end) ? { ...c, end: undefined } : c));
+        list.unshift({ ...me, events: got, cvChecks: checks, defects: (me.defects || []).filter((x) => sent(x.t)), held: me.events.length - got.length, device: true });
       }
       return list;
     }
@@ -2064,6 +2206,8 @@
         </dl>
         ${faults.length ? `<div class="rk-faults"><h4>Faults reported by the app or the driver</h4><ul>${faults.map((f) => `<li><small>${esc(when(d.zone, f.t))}${f.reported ? ' · reported by the driver' : ' · found by the app'}</small> ${esc(f.text)}</li>`).join('')}</ul>
           <p class="sub">If the phone has malfunctioned, or been lost or stolen, the driver tells you within 2 business days, and you tell the NHVR within 2 business days. Meanwhile the driver keeps supplementary records or a written work diary.</p></div>` : ''}
+        ${(d.cvChecks || []).length ? `<div class="rk-checks"><h4>Compliance checks</h4><ul>${(d.cvChecks || []).slice().reverse().map((c) => `<li><b>${esc(when(d.zone, c.t))}</b> at ${esc(placeName(c.place))}${c.place && c.place[2] != null ? ` <small>(${c.place[2].toFixed(5)}, ${c.place[3].toFixed(5)})</small>` : ''} · ${c.end ? `ended ${esc(wall(d.zone, c.end).text)}, ${esc(hm(Math.max(1, Math.round((c.end - c.t) / 60000))))}` : '<span class="chk">in the Compliance View now</span>'}</li>`).join('')}</ul></div>` : ''}
+        ${(d.defects || []).length ? `<div class="rk-defects"><h4>Vehicle defects reported</h4><ul class="df-rows">${(d.defects || []).slice().reverse().map((x) => defectRow(d, x)).join('')}</ul></div>` : ''}
         <div class="rk-btns">
           <button type="button" class="ghost" id="rk-pdf">Report for an authorised officer (PDF)</button>
           <button type="button" class="ghost" id="rk-csv">Entries and annotations (CSV)</button>
@@ -2178,6 +2322,42 @@
       </section>`;
     }
 
+    // Vehicle defects reported by drivers, open first, newest first. The record keeper marks each one
+    // fixed, with a note, and the driver sees that on their phone.
+    let fixing = '';
+    function defectRow(d, x) {
+      return `<li class="df-row df-${x.severity}${x.status === 'fixed' ? ' df-fixed' : ''}">
+        <div class="df-main"><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-tag df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span>
+          <p>${esc(x.text)}</p>
+          <small>${esc(when(d.zone, x.t))} ${esc(d.zone)} time · ${esc(placeName(x.place))}${x.odo != null ? ` · ${Number(x.odo).toLocaleString('en-AU')} km` : ''} · reported by <button type="button" class="link" data-open="${esc(d.id)}">${esc(d.name)}</button></small>
+          ${x.status === 'fixed' ? `<small class="df-done">Fixed ${esc(when(d.zone, x.fixedAt))}${x.fixNote ? `: ${esc(x.fixNote)}` : ''}</small>` : ''}</div>
+        ${x.status === 'fixed' ? '' : fixing === x.id ? `<form class="df-fix" data-fix-form="${esc(x.id)}" data-driver="${esc(d.id)}"><label>What was done<input class="df-note" required maxlength="120"></label><div class="rk-btns"><button type="submit" class="primary">Mark fixed</button><button type="button" class="ghost" data-fix-cancel>Cancel</button></div></form>` : `<button type="button" class="ghost" data-fix-open="${esc(x.id)}">Mark fixed</button>`}
+      </li>`;
+    }
+    function defectsPage(list) {
+      const all = [];
+      list.forEach(({ d }) => (d.defects || []).forEach((x) => all.push({ d, x })));
+      const open = all.filter((r) => r.x.status !== 'fixed').sort((p, q) => q.x.t - p.x.t);
+      const done = all.filter((r) => r.x.status === 'fixed').sort((p, q) => q.x.t - p.x.t);
+      return `<section class="mgr-page">
+        <header class="page-head"><div><h2>Vehicle defects</h2><p class="sub">Reported by drivers from the app. ${open.length ? `${open.length} open.` : 'None open.'} Defects aren't part of the work diary, so they don't show in the Compliance View.</p></div></header>
+        ${open.length ? `<ul class="df-rows">${open.map((r) => defectRow(r.d, r.x)).join('')}</ul>` : '<p class="empty">No open defects.</p>'}
+        ${done.length ? `<h3>Fixed</h3><ul class="df-rows">${done.map((r) => defectRow(r.d, r.x)).join('')}</ul>` : ''}
+      </section>`;
+    }
+    function bindDefects(list) {
+      root.querySelectorAll('[data-fix-open]').forEach((b) => b.addEventListener('click', () => { fixing = b.dataset.fixOpen; rkOpen = 'fix'; render(); const i = root.querySelector('.df-note'); if (i) i.focus(); }));
+      root.querySelectorAll('[data-fix-cancel]').forEach((b) => b.addEventListener('click', () => { fixing = ''; rkOpen = ''; render(); }));
+      root.querySelectorAll('[data-fix-form]').forEach((f) => f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const x = list.find((r) => r.d.id === f.dataset.driver);
+        const note = f.querySelector('.df-note').value.trim();
+        fixing = '';
+        rkOpen = '';
+        if (x) markFixed(x.d, f.dataset.fixForm, note);
+      }));
+    }
+
     // Drivers coming up to a limit: a card per driver with a circle for each period (5 and
     // 11-hour, 24-hour, 7-day and 14-day), most urgent first, so top left to bottom right.
     const compact = (m) => {
@@ -2244,6 +2424,7 @@
       const now = nowMs();
       const list = drivers(now).map((d) => ({ d, a: analyse(d, now) }));
       lastList = list;
+      findNotices(list);
       if (!selected || !list.some((x) => x.d.id === selected)) selected = list[0].d.id;
       const cur = list.find((x) => x.d.id === selected);
       const a = cur.a;
@@ -2252,7 +2433,7 @@
         return `<li><button type="button" class="drv-item${d.id === selected ? ' sel' : ''}" data-id="${esc(d.id)}">
           <span class="dot s-${x.state}"></span>
           <span class="who"><b>${esc(d.name)}</b>${d.device ? ' <em>this device</em>' : ''}<small>${esc(d.rego)} · ${esc(x.pos[0])} ${esc(x.pos[1])}</small></span>
-          <span class="what"><small>${esc(stateText(x).split(' since')[0])}</small>${n ? `<span class="bad">${n} breach${n === 1 ? '' : 'es'}</span>` : ''}${(() => {
+          <span class="what"><small>${esc(stateText(x).split(' since')[0])}</small>${(d.cvChecks || []).some((c) => !c.end) ? '<span class="chk">Compliance check now</span>' : ''}${(d.defects || []).some((v) => v.status !== 'fixed' && v.severity === 'unsafe') ? '<span class="bad">Unsafe defect</span>' : ''}${n ? `<span class="bad">${n} breach${n === 1 ? '' : 'es'}</span>` : ''}${(() => {
             const left = minsLeft({ d, a: x });
             return left != null && left > 0 && left <= 30 ? `<span class="due${left <= 15 ? ' red' : ''}">Rest in ${Math.ceil(left)}m</span>` : '';
           })()}</span>
@@ -2260,10 +2441,12 @@
       }).join('');
       const brWeek = list.reduce((n, { a: x }) => n + x.result.breaches.filter((b) => Math.floor((b.slots.length ? Math.min(...b.slots) : b.start) / SPD) > TODAY - 7).length, 0);
       const soonN = list.reduce((n, { a: x }) => n + limitsAhead(x).filter((l) => isComingUp(x, l)).length, 0);
-      const tabs = `<nav class="mgr-tabs" aria-label="Manager pages">${[['drivers', 'Drivers', ''], ['breaches', 'Breaches', brWeek ? `<span class="tab-n">${brWeek}</span>` : ''], ['soon', 'Coming up', soonN ? `<span class="tab-n warn">${soonN}</span>` : '']].map(([k, t, n]) => `<button type="button" data-page="${k}"${page === k ? ' aria-current="page"' : ''}>${t}${n}</button>`).join('')}</nav>`;
+      const openDf = list.reduce((n, { d }) => n + (d.defects || []).filter((v) => v.status !== 'fixed').length, 0);
+      const tabs = `<nav class="mgr-tabs" aria-label="Manager pages">${[['drivers', 'Drivers', ''], ['breaches', 'Breaches', brWeek ? `<span class="tab-n">${brWeek}</span>` : ''], ['soon', 'Coming up', soonN ? `<span class="tab-n warn">${soonN}</span>` : ''], ['defects', 'Defects', openDf ? `<span class="tab-n warn">${openDf}</span>` : '']].map(([k, t, n]) => `<button type="button" data-page="${k}"${page === k ? ' aria-current="page"' : ''}>${t}${n}</button>`).join('')}</nav>`;
       if (page !== 'drivers') {
-        root.innerHTML = `<div class="mgr-wrap">${tabs}${page === 'breaches' ? breachesPage(list) : soonPage(list)}</div>`;
+        root.innerHTML = `<div class="mgr-wrap">${tabs}${page === 'breaches' ? breachesPage(list) : page === 'defects' ? defectsPage(list) : soonPage(list)}</div>`;
         bindCommon(list);
+        bindDefects(list);
         root.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { brRange = +b.dataset.range; render(); }));
         checkAlarms();
         return;
@@ -2318,6 +2501,7 @@
       root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
       root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
       bindRecordKeeping(a);
+      bindDefects(list);
       const cvBtn = root.querySelector('#m-cv');
       if (cvBtn) cvBtn.addEventListener('click', () => {
         const id = a.d.id;

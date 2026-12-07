@@ -503,3 +503,39 @@ body.fleet{margin:0;min-height:100vh}
 .cv-open{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cv-open svg{width:18px;height:18px}
 @media (max-width:760px){.mgr-head-side{justify-items:start}}
+/* Compliance checks and vehicle defects */
+.changes tr.c-check td{background:light-dark(#eef0ff,#1c2140);color:var(--rest);font-weight:600}
+.chk{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:light-dark(#e3e7ff,#252c5a);color:var(--rest);font-size:12px;font-weight:700}
+.mgr-notices{position:fixed;right:16px;bottom:16px;z-index:950;width:min(380px,calc(100% - 32px));display:grid;gap:10px}
+.mgr-notices.in-host{position:absolute}
+.notice{padding:14px 16px;border-radius:12px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-left:6px solid var(--rest);box-shadow:0 8px 28px rgba(0,0,0,.18);display:grid;gap:6px}
+.notice h3{margin:0;font-size:15px}
+.notice p{margin:0;font-size:14px}
+.notice.n-done{border-left-color:var(--work)}
+.notice.n-defect{border-left-color:var(--amber)}
+.notice.n-bad{border-left-color:var(--red)}
+.notice-btns{display:flex;gap:8px;justify-content:flex-end}
+.notice-more{margin:0;text-align:right;font-size:13px;color:var(--muted)}
+.df-rows{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.df-row{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:start;padding:12px;border:1px solid var(--line);border-left:5px solid var(--amber);border-radius:10px;background:var(--bg)}
+.df-row.df-unsafe{border-left-color:var(--red)}
+.df-row.df-minor{border-left-color:var(--line)}
+.df-row.df-fixed{opacity:.75;border-left-color:var(--work)}
+.df-main{flex:1 1 260px;min-width:0}
+.df-main p{margin:4px 0}
+.df-main small{display:block;color:var(--muted)}
+.df-done{color:var(--work)!important}
+.df-tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:700;background:var(--amber-bg);color:var(--amber)}
+.df-tag.df-unsafe{background:var(--red-bg);color:var(--red)}
+.df-tag.df-minor{background:var(--panel);color:var(--muted)}
+.df-fix{display:grid;gap:6px;flex:1 1 220px}
+.df-fix label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.df-fix input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
+.rk-checks ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.df-banner{margin:8px 0 0;padding:8px 12px;border-radius:10px;background:var(--amber-bg);color:var(--amber);font-weight:600;font-size:14px}
+.df-banner.df-unsafe{background:var(--red-bg);color:var(--red)}
+.df-list{list-style:none;padding:0;margin:0;display:grid;gap:8px;font-size:14px}
+.df-list small{display:block;color:var(--muted)}
+.df-list p{margin:2px 0 0}
+.df-list .df-unsafe{color:var(--red)}
+.df-list .df-major{color:var(--amber)}
