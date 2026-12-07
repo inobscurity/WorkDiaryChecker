@@ -9,7 +9,7 @@ sheet before** to add one for the day before the first sheet (the entries keep t
 28 (four weeks); every sheet in use is checked and printed.
 **Your next rest breaks**, below the sheets, gives the latest each next rest break can start
 under the rules of 24 hours and longer (including the 7, 14 and 28 day rules), worked out from
-the entries on the sheets.
+the entries on the sheets, counting from the end of the last work on them.
 
 **Use it:** <https://inobscurity.github.io/WorkDiaryChecker/>
 

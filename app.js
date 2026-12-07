@@ -1599,7 +1599,12 @@
   function renderNextRests() {
     const lead = $('#next-rests-lead');
     const list = $('#next-rests-list');
-    const from = recordEnd();
+    // Counted from the end of the last work on the sheets (the last change from work to rest),
+    // not the end of the last sheet: rest after it isn't counted as rest already taken.
+    const slotsNow = recordSlots();
+    const lastWork = slotsNow.lastIndexOf('W');
+    const from = lastWork >= 0 ? lastWork + 1 : recordEnd();
+    const sinceWork = lastWork >= 0;
     const lastPage = Math.floor((from - 1) / SLOTS_PER_DAY);
     const id = optionFor(lastPage);
     const opts = { prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() };
@@ -1607,14 +1612,15 @@
     const dayOf = (i) => formatDate(pageDate(Math.floor(i / SLOTS_PER_DAY)));
     const after = (i) => {
       const m = (i - from) * SLOT_MINUTES;
-      if (m <= 0) return 'when the sheets end';
+      if (m <= 0) return sinceWork ? 'when your last work ended' : 'when the sheets end';
       const d = Math.floor(m / 1440);
       const h = Math.floor((m % 1440) / 60);
       const min = m % 60;
-      return `${[d && `${d} day${d === 1 ? '' : 's'}`, h && `${h}h`, min && `${min}m`].filter(Boolean).join(' ')} after the sheets end`;
+      return `${[d && `${d} day${d === 1 ? '' : 's'}`, h && `${h}h`, min && `${min}m`].filter(Boolean).join(' ')} after ${sinceWork ? 'your last work' : 'the sheets end'}`;
     };
-    const last = recordSlots()[from - 1];
-    lead.textContent = `The last sheet ends at ${fmtTime(from)}${last === 'W' ? ', on work' : ''}. Working out from your entries on the sheets, under ${RULESETS[id].name}, if you work without a break after them:`;
+    lead.textContent = sinceWork
+      ? `Your last work on the sheets ends at ${fmtTime(from)}. Working out from your entries up to then, under ${RULESETS[id].name}, if you work on without a break from that time:`
+      : `The last sheet ends at ${fmtTime(from)}, with no work on the sheets. Working out under ${RULESETS[id].name}, if you work without a break after them:`;
     if (!items.length) {
       list.replaceChildren(el('li', 'plan-item plan-clear', 'This work option sets no rest breaks of 24 hours or longer.'));
       return;
@@ -1652,7 +1658,9 @@
         if (it.need === 'night') {
           detail = `${d.rest}. The next one has to be by the night of ${formatDate(pageDate(night))} into ${formatDate(pageDate(night + 1))}: at least 7 hours stationary rest between 10pm and 8am, so rest from 1am at the latest.`;
         } else if (it.late) {
-          detail = `${d.rest}. Overdue: the sheets end without it, so rest as soon as they end.`;
+          detail = sinceWork
+            ? `${d.rest}. Overdue: it was due before your last work ended.`
+            : `${d.rest}. Overdue: the sheets end without it, so rest as soon as they end.`;
         } else if (keepOn && length && it.restStart + length > from) {
           detail = `${d.rest}. You're on rest when the sheets end (since ${fmtTime(it.restStart)}): keep it going until at least ${fmtTime(it.restStart + length)}.`;
         } else if (keepOn) {
