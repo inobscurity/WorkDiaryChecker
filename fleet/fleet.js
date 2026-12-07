@@ -1,0 +1,560 @@
+// Fleet mock-up: a driver app and a manager web app built on the work diary checker's rules
+// engine (rules.js). Everything here runs on one device: the driver's record is kept in this
+// browser, and the other drivers in the manager app are sample data generated around the time
+// now. A real build needs a server that both apps talk to, real GPS and sign-in.
+//
+// Time is held in 15-minute blocks counted in the time zone of the driver's base, whatever the
+// zone the driver is in (Heavy Vehicle National Law s 248).
+
+(function () {
+  'use strict';
+  const E = window.EWD;
+  const { RULESETS, SLOTS_PER_DAY: SPD, H } = E;
+  const SLOT_MIN = 15;
+  const TODAY = 14; // days 0-13 are the 14 days before today; day 15 is tomorrow, for planning
+  const N = (TODAY + 2) * SPD;
+  const STORE = 'fleet-mockup-v1';
+
+  const ZONES = {
+    QLD: 'Australia/Brisbane', NSW: 'Australia/Sydney', ACT: 'Australia/Sydney', VIC: 'Australia/Melbourne',
+    TAS: 'Australia/Hobart', SA: 'Australia/Adelaide', NT: 'Australia/Darwin', WA: 'Australia/Perth',
+  };
+  const STATES = Object.keys(ZONES);
+
+  // Routes the sample drivers (and this device) travel, stop by stop.
+  const ROUTES = {
+    bruce: [['Brisbane', 'QLD', -27.47, 153.03], ['Gympie', 'QLD', -26.19, 152.66], ['Maryborough', 'QLD', -25.54, 152.7],
+      ['Childers', 'QLD', -25.24, 152.28], ['Gin Gin', 'QLD', -24.99, 151.95], ['Miriam Vale', 'QLD', -24.33, 151.56],
+      ['Rockhampton', 'QLD', -23.38, 150.51], ['Marlborough', 'QLD', -22.82, 149.89], ['Sarina', 'QLD', -21.42, 149.22], ['Mackay', 'QLD', -21.14, 149.19]],
+    warrego: [['Brisbane', 'QLD', -27.47, 153.03], ['Gatton', 'QLD', -27.56, 152.28], ['Toowoomba', 'QLD', -27.56, 151.95],
+      ['Dalby', 'QLD', -27.18, 151.26], ['Chinchilla', 'QLD', -26.74, 150.63], ['Miles', 'QLD', -26.66, 150.18], ['Roma', 'QLD', -26.57, 148.79]],
+    newell: [['Toowoomba', 'QLD', -27.56, 151.95], ['Goondiwindi', 'QLD', -28.55, 150.31], ['Moree', 'NSW', -29.47, 149.84],
+      ['Narrabri', 'NSW', -30.33, 149.78], ['Coonabarabran', 'NSW', -31.27, 149.28], ['Dubbo', 'NSW', -32.25, 148.6], ['Parkes', 'NSW', -33.14, 148.17]],
+    hume: [['Sydney', 'NSW', -33.87, 151.21], ['Goulburn', 'NSW', -34.75, 149.72], ['Yass', 'NSW', -34.84, 148.91],
+      ['Gundagai', 'NSW', -35.07, 148.1], ['Albury', 'NSW', -36.08, 146.92], ['Wangaratta', 'VIC', -36.36, 146.31], ['Melbourne', 'VIC', -37.81, 144.96]],
+  };
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hm = (min) => {
+    const m = Math.max(0, Math.round(min));
+    return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  };
+
+  // ---- Base-zone clock ----------------------------------------------------------------------
+
+  const fmts = {};
+  function wall(state, t) {
+    const zone = ZONES[state] || ZONES.QLD;
+    fmts[zone] = fmts[zone] || new Intl.DateTimeFormat('en-AU', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    const p = {};
+    for (const x of fmts[zone].formatToParts(new Date(t))) p[x.type] = x.value;
+    return { day: Date.UTC(+p.year, +p.month - 1, +p.day) / 86400000, min: +p.hour * 60 + +p.minute, text: `${p.hour}:${p.minute}` };
+  }
+  // The moment a base-zone wall time happens.
+  function epochAt(state, day, min) {
+    let t = (day * 1440 + min) * 60000;
+    for (let k = 0; k < 3; k++) {
+      const w = wall(state, t);
+      t -= ((w.day * 1440 + w.min) - (day * 1440 + min)) * 60000;
+    }
+    return t;
+  }
+  const dayName = (day) => new Date(day * 86400000).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+  // ---- Storage --------------------------------------------------------------------------------
+
+  function loadMe() {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE));
+      return v && typeof v.name === 'string' ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function saveMe(me) {
+    try {
+      if (me) localStorage.setItem(STORE, JSON.stringify(me));
+      else localStorage.removeItem(STORE);
+    } catch (e) { /* this browser keeps nothing; the page still works until reload */ }
+    window.dispatchEvent(new Event('fleet-change'));
+  }
+
+  // ---- Sample records -----------------------------------------------------------------------
+
+  // A day's work as [start, end] in hours on the base-zone clock, with rest between.
+  const PATTERNS = {
+    day: [[5, 10], [10.5, 15.5], [16, 17.5]],
+    early: [[3.5, 8.5], [9, 13], [13.5, 15]],
+    long: [[4, 9.75], [10, 14], [14.5, 17]],
+    twoUp: [[6, 11], [16, 21]],
+    night: [[18, 23], [23.5, 26.5]],
+  };
+
+  // Events for the 14 days before today and today up to now. Each work stretch drives to the next
+  // stop on the route; rest is taken where it ends. `berth` marks rest in a moving sleeper berth.
+  function sampleEvents(state, routeKey, pattern, now, opts = {}) {
+    // With `endIn`, start wherever makes the driver be in that state now.
+    if (opts.endIn && opts.start == null) {
+      for (let s = 0; s < ROUTES[routeKey].length; s++) {
+        for (const dir of [1, -1]) {
+          const ev = sampleEvents(state, routeKey, pattern, now, { ...opts, start: s, dir });
+          const last = ev[ev.length - 1];
+          if (last && last.place[1] === opts.endIn && last.type === 'W') return ev;
+        }
+      }
+    }
+    const route = ROUTES[routeKey];
+    const today = wall(state, now).day;
+    const events = [];
+    let stop = opts.start || 0;
+    let dir = opts.dir || 1;
+    const place = () => route[stop];
+    const move = () => {
+      if (stop + dir < 0 || stop + dir >= route.length) dir = -dir;
+      stop += dir;
+    };
+    for (let d = today - TODAY; d <= today; d++) {
+      if (opts.daysOff && opts.daysOff.includes((d - today + 70) % 7)) continue;
+      const blocks = d === today && opts.todayPattern ? opts.todayPattern : pattern;
+      blocks.forEach(([a, b], k) => {
+        const start = epochAt(state, d, Math.round(a * 60));
+        const end = epochAt(state, d, Math.round(b * 60));
+        events.push({ t: start, type: 'W', place: place(), rego: opts.rego });
+        move();
+        const restType = opts.berth && k < blocks.length - 1 ? 'B' : 'R';
+        events.push({ t: end, type: restType, place: place(), rego: opts.rego });
+      });
+    }
+    return events.filter((e) => e.t <= now).sort((x, y) => x.t - y.t);
+  }
+
+  // Today's work for the sample drivers is set around the time now, so whenever the page is
+  // opened some are driving: hours before now (negative) to now or later.
+  function around(state, now, blocks) {
+    const h = wall(state, now).min / 60;
+    return blocks.map(([a, b]) => [h + a, h + b]);
+  }
+
+  function sampleDrivers(now) {
+    return [
+      { id: 'sam', name: 'Sam Nguyen', rego: 'XQ42LM', ruleset: 'standard-solo', zone: 'QLD', route: 'bruce',
+        events: sampleEvents('QLD', 'bruce', PATTERNS.day, now, { rego: 'XQ42LM', daysOff: [1, 2], todayPattern: around('QLD', now, [[-3.5, -0.75], [-0.5, 2]]) }) },
+      { id: 'priya', name: 'Priya Shah', rego: '128ZKT', ruleset: 'standard-solo', zone: 'QLD', route: 'newell',
+        events: sampleEvents('QLD', 'newell', PATTERNS.long, now, { rego: '128ZKT', daysOff: [3], endIn: 'NSW', todayPattern: around('QLD', now, [[-7.5, -1.75], [-1.5, 3]]) }) },
+      { id: 'lee', name: 'Lee Walker', rego: 'BH07RA', ruleset: 'standard-two-up', zone: 'NSW', route: 'hume',
+        events: sampleEvents('NSW', 'hume', PATTERNS.twoUp, now, { rego: 'BH07RA', berth: true, daysOff: [3, 4], todayPattern: around('NSW', now, [[-7, -2], [3, 8]]) }) },
+      { id: 'ana', name: 'Ana Costa', rego: '559FTB', ruleset: 'bfm-solo', zone: 'QLD', route: 'warrego',
+        events: sampleEvents('QLD', 'warrego', PATTERNS.early, now, { rego: '559FTB', daysOff: [2] }) },
+    ];
+  }
+
+  // ---- Working out the record ---------------------------------------------------------------
+
+  function analyse(d, now) {
+    const wn = wall(d.zone, now);
+    const day0 = wn.day - TODAY;
+    const slotOf = (t) => {
+      const w = wall(d.zone, t);
+      return (w.day - day0) * SPD + Math.floor(w.min / SLOT_MIN);
+    };
+    const nowSlot = slotOf(now);
+    const slots = new Array(N).fill(null);
+    for (let i = 0; i <= nowSlot; i++) slots[i] = 'R';
+    const ev = d.events;
+    ev.forEach((a, k) => {
+      if (a.type !== 'W') return;
+      const end = k + 1 < ev.length ? ev[k + 1].t : now;
+      const s = Math.max(0, slotOf(a.t));
+      const e = Math.min(nowSlot, slotOf(Math.max(a.t, end - 1)));
+      for (let i = s; i <= e; i++) slots[i] = 'W';
+    });
+    const ruleset = RULESETS[d.ruleset];
+    const fmtTime = (i) => {
+      const m = (((i % SPD) + SPD) % SPD) * SLOT_MIN;
+      return `${dayName(day0 + Math.floor(i / SPD))} ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    };
+    const result = E.check(slots, d.ruleset, { fmtTime });
+    const last = ev[ev.length - 1];
+    const state = last ? last.type : 'R';
+    const work = slots.slice(0, nowSlot + 1).map((v) => v === 'W');
+
+    // 1. Work in this stretch, and how much more before a rest is needed.
+    let contig = 0;
+    for (let i = nowSlot; i >= 0 && slots[i] === 'W'; i--) contig++;
+    const items = E.plan(slots, d.ruleset, nowSlot + 1);
+    const next = items[0] || null;
+    const left = next ? Math.max(0, (next.stopAt - nowSlot - 1) * SLOT_MIN) : null;
+    let resume = null;
+    if (left === 0) {
+      const s = E.earliestStart(slots, d.ruleset, nowSlot + 1);
+      if (s >= 0) resume = fmtTime(s).split(' ').pop();
+    }
+    const stretch = { done: contig * SLOT_MIN, left, next, over: next && next.overNow, resume };
+
+    // 2. Work in the current 24-hour period, counted from the end of the last major rest.
+    const rule24 = ruleset.rules.find((r) => r.period === H(24) && r.maxWork != null);
+    const runs = E.findRestRuns(work);
+    const lastRun = runs[runs.length - 1];
+    const resting = state !== 'W' && lastRun && lastRun.end === nowSlot + 1;
+    let day24 = { done: 0, max: rule24.maxWork * SLOT_MIN, fresh: false };
+    if (resting && lastRun.end - lastRun.start >= rule24.relevantRest) {
+      day24.fresh = true;
+    } else {
+      const starts = E.windowStarts(runs, rule24, nowSlot + 1).filter((s) => s <= nowSlot);
+      const start = starts.length ? starts[starts.length - 1] : 0;
+      let c = 0;
+      for (let i = start; i < Math.min(start + rule24.period, nowSlot + 1); i++) if (work[i]) c++;
+      day24 = { done: c * SLOT_MIN, max: rule24.maxWork * SLOT_MIN, fresh: false, start };
+    }
+
+    // 3. Work over the last 7 days (or the option's next longer limit, if it has no 7-day one).
+    const long = ruleset.rules.find((r) => r.period === 7 * SPD && r.maxWork != null) ||
+      ruleset.rules.filter((r) => r.period > 7 * SPD && r.maxWork != null).sort((a, b) => a.period - b.period)[0];
+    let lc = 0;
+    for (let i = Math.max(0, nowSlot + 1 - long.period); i <= nowSlot; i++) if (work[i]) lc++;
+    const week = { done: lc * SLOT_MIN, max: long.maxWork * SLOT_MIN, days: long.period / SPD };
+
+    // Where the driver is: the last change, moving along towards the next stop while on work.
+    const route = ROUTES[d.route] || ROUTES.bruce;
+    let pos = last ? last.place : route[0];
+    if (last && last.type !== 'R') {
+      const to = nextStop(ev, d.route);
+      const f = Math.min(0.9, (now - last.t) / (3 * 3600000));
+      pos = [last.place[0], last.place[1], last.place[2] + (to[2] - last.place[2]) * f, last.place[3] + (to[3] - last.place[3]) * f, to[0]];
+    }
+    return { d, now, wn, day0, slotOf, nowSlot, slots, result, state, since: last ? last.t : null, stretch, day24, week, pos, ruleset };
+  }
+
+  // The next stop after the driver's last change, carrying on the way they were going.
+  function nextStop(events, routeKey) {
+    const route = ROUTES[routeKey] || ROUTES.bruce;
+    const last = events[events.length - 1];
+    if (!last) return route[1];
+    const k = route.findIndex((p) => p[0] === last.place[0]);
+    const prev = [...events].reverse().find((e) => e.place[0] !== last.place[0]);
+    const j = prev ? route.findIndex((p) => p[0] === prev.place[0]) : -1;
+    const dir = j > k ? -1 : 1;
+    return route[k + dir] || route[k - dir] || last.place;
+  }
+
+  const breachesOn = (a, dayIdx) => a.result.breaches.filter((b) => Math.floor(b.slots[0] / SPD) === dayIdx);
+
+  // ---- Pieces both apps use ------------------------------------------------------------------
+
+  function ring(label, done, max, centre, sub, cls) {
+    const f = max ? Math.min(1, done / max) : 0;
+    const tone = cls || (done > max ? 'over' : f >= 0.85 ? 'near' : 'ok');
+    const c = 2 * Math.PI * 52;
+    return `<figure class="ring ${tone}">
+      <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52"/>
+      <circle class="ring-fill" cx="60" cy="60" r="52" stroke-dasharray="${(f * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 60 60)"/></svg>
+      <div class="ring-centre"><strong>${esc(centre)}</strong><span>${esc(sub)}</span></div>
+      <figcaption>${esc(label)}</figcaption></figure>`;
+  }
+
+  function rings(a) {
+    const s = a.stretch;
+    const one = s.left == null
+      ? ring('Until next rest', 0, 1, 'No limit', 'before tomorrow', 'ok')
+      : s.left === 0
+        ? ring('Until next rest', 1, 1, s.over || a.state === 'W' ? 'Rest now' : 'Resting', s.resume ? `can work from ${s.resume}` : 'no more work today', 'over')
+        : ring('Until next rest', s.done, s.done + s.left, hm(s.left), a.state === 'W' ? `left · ${hm(s.done)} done` : 'available', null);
+    const two = a.day24.fresh
+      ? ring('24-hour period', 0, a.day24.max, '0h', `new period with next work · max ${hm(a.day24.max)}`)
+      : ring('24-hour period', a.day24.done, a.day24.max, hm(a.day24.done), `of ${hm(a.day24.max)}`);
+    const three = ring(`${a.week.days}-day period`, a.week.done, a.week.max, hm(a.week.done), `of ${hm(a.week.max)}`);
+    const why = s.next ? `<p class="ring-note">Next rest is set by the rule "${esc(E.describeRule(s.next.rule).period)}: ${esc(E.describeRule(s.next.rule).work)}".</p>` : '';
+    return `<div class="rings">${one}${two}${three}</div>${why}`;
+  }
+
+  // A simplified daily sheet: WORK and REST lines for one day on the base-zone clock.
+  function sheet(a, dayIdx) {
+    const base = dayIdx * SPD;
+    const bad = new Set();
+    for (const b of a.result.breaches) for (const i of b.slots) bad.add(i);
+    let d = '';
+    let prev = null;
+    const last = dayIdx === TODAY ? a.nowSlot : SPD + base - 1;
+    for (let q = 0; q < SPD && base + q <= last; q++) {
+      const y = a.slots[base + q] === 'W' ? 18 : 54;
+      d += prev == null ? `M${q * 10} ${y}` : y !== prev ? ` L${q * 10} ${prev} L${q * 10} ${y}` : '';
+      prev = y;
+    }
+    if (prev != null) d += ` L${(Math.min(last - base, SPD - 1) + 1) * 10} ${prev}`;
+    let red = '';
+    for (let q = 0; q < SPD; q++) if (bad.has(base + q) && a.slots[base + q] === 'W') red += `<line x1="${q * 10}" y1="18" x2="${q * 10 + 10}" y2="18" class="pen-red"/>`;
+    let grid = '';
+    for (let h = 0; h <= 24; h++) grid += `<line x1="${h * 40}" y1="0" x2="${h * 40}" y2="72" class="${h % 6 ? 'g-h' : 'g-6'}"/>`;
+    const nowX = dayIdx === TODAY ? (a.nowSlot - base) * 10 + ((a.wn.min % SLOT_MIN) / SLOT_MIN) * 10 : null;
+    const future = nowX != null ? `<rect x="${nowX}" y="0" width="${960 - nowX}" height="72" class="future"/>` : '';
+    let work = 0;
+    for (let q = 0; q < SPD; q++) if (a.slots[base + q] === 'W') work++;
+    const hours = Array.from({ length: 24 }, (_, h) => `<span class="${h % 3 ? 'h1' : h % 6 ? 'h3' : 'h3 h6'}">${h === 0 ? 'Mid' : h === 12 ? 'Noon' : h > 12 ? h - 12 : h}</span>`).join('');
+    return `<div class="sheet">
+      <div class="sheet-hours">${hours}</div>
+      <div class="sheet-body"><div class="sheet-rows"><span>Work</span><span>Rest</span></div>
+      <svg viewBox="0 0 960 72" preserveAspectRatio="none" class="sheet-svg" aria-label="Work and rest for ${esc(dayName(a.day0 + dayIdx))}">
+        <line x1="0" y1="36" x2="960" y2="36" class="g-mid"/>${grid}${future}
+        <path d="${d}" class="pen"/>${red}
+        ${nowX != null ? `<line x1="${nowX}" y1="0" x2="${nowX}" y2="72" class="now"/>` : ''}
+      </svg>
+      <div class="sheet-tot"><b>${hm(work * SLOT_MIN)}</b><b>${hm((dayIdx === TODAY ? a.nowSlot - base + 1 - work : SPD - work) * SLOT_MIN)}</b></div></div>
+    </div>`;
+  }
+
+  // The work and rest changes on one day, with times on the base-zone clock.
+  function changes(a, dayIdx) {
+    const dayStart = epochAt(a.d.zone, a.day0 + dayIdx, 0);
+    const dayEnd = epochAt(a.d.zone, a.day0 + dayIdx + 1, 0);
+    const rows = a.d.events.filter((e) => e.t >= dayStart && e.t < dayEnd);
+    if (!rows.length) return '<p class="empty">No work or rest changes on this day.</p>';
+    const label = { W: 'Start work', R: 'Start rest', B: 'Rest in berth' };
+    return `<div class="scroll"><table class="changes"><thead><tr><th>Time</th><th>Change</th><th>Location</th><th>Vehicle</th></tr></thead><tbody>
+      ${rows.map((e) => `<tr class="c-${e.type}"><td class="t">${esc(wall(a.d.zone, e.t).text)}</td><td>${label[e.type]}</td><td>${esc(e.place[0])} ${esc(e.place[1])}</td><td>${esc(e.rego || '')}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  }
+
+  // A drawn route map (the real app would use map tiles): the last 24 hours of travel, solid
+  // while on work and dashed while resting in a moving sleeper berth, and where the driver is now.
+  function map(a, width) {
+    const since = a.now - 24 * 3600000;
+    const ev = a.d.events.filter((e) => e.t >= since);
+    const before = a.d.events.filter((e) => e.t < since).pop();
+    if (before) ev.unshift(before);
+    const pts = ev.map((e) => e.place).concat([a.pos]);
+    const lats = pts.map((p) => p[2]);
+    const lons = pts.map((p) => p[3]);
+    const pad = 0.5;
+    let [la0, la1, lo0, lo1] = [Math.min(...lats) - pad, Math.max(...lats) + pad, Math.min(...lons) - pad, Math.max(...lons) + pad];
+    // Drawn at about the size it shows, so the labels stay readable.
+    const W = Math.round(Math.max(320, Math.min(900, width || 800)));
+    const Hh = W > 600 ? 300 : 240;
+    // Keep the shape true: widen whichever side is short for the box.
+    const k = Math.cos(((la0 + la1) / 2) * Math.PI / 180);
+    const spanX = (lo1 - lo0) * k;
+    const spanY = la1 - la0;
+    if (spanX / spanY < W / Hh) {
+      const grow = (spanY * (W / Hh)) / k - (lo1 - lo0);
+      lo0 -= grow / 2; lo1 += grow / 2;
+    } else {
+      const grow = spanX / (W / Hh) - spanY;
+      la0 -= grow / 2; la1 += grow / 2;
+    }
+    const X = (lon) => ((lon - lo0) / (lo1 - lo0)) * W;
+    const Y = (lat) => ((la1 - lat) / (la1 - la0)) * Hh;
+    let segs = '';
+    for (let i = 0; i < ev.length; i++) {
+      const from = ev[i].place;
+      const to = i + 1 < ev.length ? ev[i + 1].place : a.pos;
+      if (ev[i].type === 'R') continue;
+      segs += `<line x1="${X(from[3]).toFixed(1)}" y1="${Y(from[2]).toFixed(1)}" x2="${X(to[3]).toFixed(1)}" y2="${Y(to[2]).toFixed(1)}" class="${ev[i].type === 'B' ? 'trk-berth' : 'trk-work'}"/>`;
+    }
+    const towns = new Map();
+    for (const p of pts.slice(0, -1)) towns.set(p[0], p);
+    const route = (ROUTES[a.d.route] || []).map((p) => `${X(p[3]).toFixed(1)},${Y(p[2]).toFixed(1)}`).join(' ');
+    const dots = [...towns.values()].map((p) => `<g><circle cx="${X(p[3]).toFixed(1)}" cy="${Y(p[2]).toFixed(1)}" r="4" class="town"/><text x="${(X(p[3]) + 8).toFixed(1)}" y="${(Y(p[2]) + 4).toFixed(1)}">${esc(p[0])}</text></g>`).join('');
+    const me = `<circle cx="${X(a.pos[3]).toFixed(1)}" cy="${Y(a.pos[2]).toFixed(1)}" r="14" class="me-pulse"/><circle cx="${X(a.pos[3]).toFixed(1)}" cy="${Y(a.pos[2]).toFixed(1)}" r="7" class="me"/>`;
+    return `<div class="map"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="xMidYMid meet" aria-label="Route over the last 24 hours">
+      <defs><pattern id="mapgrid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" class="map-grid"/></pattern></defs>
+      <rect x="-2000" y="-2000" width="${W + 4000}" height="${Hh + 4000}" class="map-land"/><rect x="-2000" y="-2000" width="${W + 4000}" height="${Hh + 4000}" fill="url(#mapgrid)"/>
+      <polyline points="${route}" class="road"/>${segs}${dots}${me}</svg>
+      <p class="map-key"><span class="k-work"></span>On work <span class="k-berth"></span>Rest in berth (moving) <span class="k-me"></span>Now · drawn map for the mock-up</p></div>`;
+  }
+
+  function stateText(a) {
+    if (!a.since) return 'No entries yet';
+    const word = { W: 'On work', R: 'On rest', B: 'Resting in berth' }[a.state];
+    return `${word} since ${wall(a.d.zone, a.since).text} · ${hm((a.now - a.since) / 60000)}`;
+  }
+
+  // Local time where the driver is, when that isn't the base zone.
+  function zoneNote(a) {
+    const here = a.pos[1];
+    if (here === a.d.zone || ZONES[here] === ZONES[a.d.zone]) return '';
+    const local = wall(here, a.now).text;
+    if (local === a.wn.text) return '';
+    return `In ${esc(here)} (local time ${esc(local)}). The diary stays on ${esc(a.d.zone)} time: ${esc(a.wn.text)}.`;
+  }
+
+  function optionsHtml(sel) {
+    return Object.entries(RULESETS).map(([id, rs]) => `<option value="${id}"${id === sel ? ' selected' : ''}>${esc(rs.name)}</option>`).join('');
+  }
+  const statesHtml = (sel) => STATES.map((s) => `<option${s === sel ? ' selected' : ''}>${s}</option>`).join('');
+
+  // ---- Driver app ---------------------------------------------------------------------------
+
+  function mountDriver(root) {
+    let view = TODAY;
+    let sheetOpen = null; // 'setup' | 'vehicle' | 'settings'
+
+    function setupForm(me, mode) {
+      const first = mode === 'setup';
+      return `<form class="sheet-form" id="drv-form">
+        <h2>${first ? 'Welcome' : mode === 'vehicle' ? 'Change vehicle' : 'Settings'}</h2>
+        ${first ? '<p>Enter your details once. You can change the vehicle and work option at any time.</p>' : ''}
+        ${mode !== 'vehicle' ? `<label>Your name<input id="f-name" required maxlength="60" value="${esc(me && me.name)}" autocomplete="name"></label>` : ''}
+        <label>Vehicle registration<input id="f-rego" required maxlength="9" value="${esc(me && me.rego)}" autocapitalize="characters"></label>
+        ${mode !== 'vehicle' ? `<label>Work option<select id="f-option">${optionsHtml(me ? me.ruleset : 'standard-solo')}</select></label>
+        <label>Base time zone (state)<select id="f-zone">${statesHtml(me ? me.zone : 'QLD')}</select></label>
+        <p class="hint">All times are recorded in your base time zone, even when you drive into another state.</p>` : ''}
+        ${first ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with a sample fortnight of entries, to try it out</label>' : ''}
+        <div class="form-buttons">${first ? '' : '<button type="button" class="ghost" id="f-cancel">Cancel</button>'}<button type="submit" class="primary">${first ? 'Start' : 'Save'}</button></div>
+      </form>`;
+    }
+
+    function render() {
+      const me = loadMe();
+      if (!me || sheetOpen) {
+        root.innerHTML = `<div class="drv">${setupForm(me, me ? sheetOpen : 'setup')}</div>`;
+        bindForm(me);
+        return;
+      }
+      const a = analyse(me, Date.now());
+      const twoUp = RULESETS[me.ruleset].twoUp;
+      const today = breachesOn(a, TODAY);
+      const lastEv = me.events[me.events.length - 1];
+      const canUndo = lastEv && Date.now() - lastEv.t < 5 * 60000;
+      root.innerHTML = `<div class="drv">
+        <header class="drv-top">
+          <div><h1>${esc(me.name)}</h1><p class="sub">${esc(RULESETS[me.ruleset].name)} · ${esc(me.zone)} time</p></div>
+          <button class="chip" id="d-vehicle" type="button" aria-label="Change vehicle">${esc(me.rego)}</button>
+          <button class="icon" id="d-settings" type="button" aria-label="Settings">⋯</button>
+        </header>
+        <p class="status s-${a.state}">${esc(stateText(a))}</p>
+        <div class="btns">
+          <button type="button" class="big work${a.state === 'W' ? ' on' : ''}" data-act="W">Work</button>
+          <button type="button" class="big rest${a.state === 'R' ? ' on' : ''}" data-act="R">Rest</button>
+          ${twoUp ? `<button type="button" class="big berth${a.state === 'B' ? ' on' : ''}" data-act="B">Rest in berth</button>` : ''}
+        </div>
+        ${canUndo ? '<button type="button" class="link" id="d-undo">Undo last change</button>' : ''}
+        ${a.stretch.left != null && a.state === 'W' ? `<p class="next${a.stretch.left <= 30 ? ' soon' : ''}">${a.stretch.over ? 'Over a limit: rest now.' : `Rest needed in ${hm(a.stretch.left)}, by ${esc(wall(me.zone, Date.now() + a.stretch.left * 60000).text)}.`}</p>` : ''}
+        ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
+        ${today.length ? `<div class="alert"><b>${today.length} breach${today.length === 1 ? '' : 'es'} today</b>${today.slice(0, 2).map((b) => `<p>${esc(b.message)}</p>`).join('')}</div>` : ''}
+        <div class="day-nav"><button type="button" class="icon" id="d-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
+          <h2>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))}</h2>
+          <button type="button" class="icon" id="d-next" ${view >= TODAY ? 'disabled' : ''} aria-label="Day after">›</button></div>
+        ${sheet(a, view)}
+        ${changes(a, view)}
+        <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>
+      </div>`;
+      root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => change(b.dataset.act)));
+      root.querySelector('#d-vehicle').addEventListener('click', () => { sheetOpen = 'vehicle'; render(); });
+      root.querySelector('#d-settings').addEventListener('click', () => { sheetOpen = 'settings'; render(); });
+      root.querySelector('#d-prev').addEventListener('click', () => { view--; render(); });
+      root.querySelector('#d-next').addEventListener('click', () => { view++; render(); });
+      root.querySelector('#d-reset').addEventListener('click', () => saveMe(null));
+      const undo = root.querySelector('#d-undo');
+      if (undo) undo.addEventListener('click', () => { me.events.pop(); saveMe(me); });
+    }
+
+    function change(type) {
+      const me = loadMe();
+      const last = me.events[me.events.length - 1];
+      if (last && last.type === type) return;
+      const route = ROUTES[me.route] || ROUTES.bruce;
+      let place = last ? last.place : route[0];
+      // Simulated GPS: after a stretch of work the driver has reached the next stop.
+      if (last && last.type !== 'R' && type !== 'B') place = nextStop(me.events, me.route);
+      me.events.push({ t: Date.now(), type, place, rego: me.rego });
+      saveMe(me);
+    }
+
+    function bindForm(me) {
+      const form = root.querySelector('#drv-form');
+      const cancel = root.querySelector('#f-cancel');
+      if (cancel) cancel.addEventListener('click', () => { sheetOpen = null; render(); });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const v = (id) => { const x = root.querySelector(id); return x ? x.value.trim() : null; };
+        const next = me ? { ...me } : { id: 'me', route: 'bruce', events: [] };
+        if (v('#f-name') != null) next.name = v('#f-name');
+        next.rego = v('#f-rego').toUpperCase().replace(/\s+/g, '');
+        if (v('#f-option') != null) next.ruleset = v('#f-option');
+        if (v('#f-zone') != null) next.zone = v('#f-zone');
+        if (!me && root.querySelector('#f-sample').checked) {
+          next.events = sampleEvents(next.zone, 'bruce', PATTERNS.day, Date.now(), { rego: next.rego, daysOff: [1, 2], todayPattern: [[6, 10.5]] });
+        }
+        sheetOpen = null;
+        saveMe(next);
+      });
+    }
+
+    render();
+    window.addEventListener('fleet-change', render);
+    window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
+    setInterval(() => { if (!sheetOpen) render(); }, 30000);
+  }
+
+  // ---- Manager app --------------------------------------------------------------------------
+
+  function mountManager(root) {
+    let selected = null;
+    let view = TODAY;
+
+    // The detail column's width, so the map is drawn at about the size it shows.
+    function mapWidth() {
+      const w = root.clientWidth || window.innerWidth;
+      return window.innerWidth > 760 ? w - 380 : w - 32;
+    }
+
+    function drivers(now) {
+      const list = sampleDrivers(now);
+      const me = loadMe();
+      if (me) list.unshift({ ...me, device: true });
+      return list;
+    }
+
+    function render() {
+      const now = Date.now();
+      const list = drivers(now).map((d) => ({ d, a: analyse(d, now) }));
+      if (!selected || !list.some((x) => x.d.id === selected)) selected = list[0].d.id;
+      const cur = list.find((x) => x.d.id === selected);
+      const a = cur.a;
+      const items = list.map(({ d, a: x }) => {
+        const n = breachesOn(x, TODAY).length;
+        return `<li><button type="button" class="drv-item${d.id === selected ? ' sel' : ''}" data-id="${esc(d.id)}">
+          <span class="dot s-${x.state}"></span>
+          <span class="who"><b>${esc(d.name)}</b>${d.device ? ' <em>this device</em>' : ''}<small>${esc(d.rego)} · ${esc(x.pos[0])} ${esc(x.pos[1])}</small></span>
+          <span class="what"><small>${esc(stateText(x).split(' since')[0])}</small>${n ? `<span class="bad">${n} breach${n === 1 ? '' : 'es'}</span>` : ''}</span>
+        </button></li>`;
+      }).join('');
+      root.innerHTML = `<div class="mgr${root.dataset.detail === 'on' ? ' show-detail' : ''}">
+        <aside class="mgr-list"><h1>Drivers</h1><p class="sub">${list.length} using the app · updates live</p><ul>${items}</ul></aside>
+        <section class="mgr-detail">
+          <button type="button" class="link back" id="m-back">‹ All drivers</button>
+          <header class="mgr-head"><div><h2>${esc(a.d.name)}</h2>
+            <p class="sub">${esc(a.d.rego)} · ${esc(RULESETS[a.d.ruleset].name)} · base ${esc(a.d.zone)}</p></div>
+            <p class="status s-${a.state}">${esc(stateText(a))}</p></header>
+          ${zoneNote(a) ? `<p class="zone">${zoneNote(a)}</p>` : ''}
+          ${rings(a)}
+          ${map(a, mapWidth())}
+          <div class="day-nav"><button type="button" class="icon" id="m-prev" ${view <= 0 ? 'disabled' : ''} aria-label="Day before">‹</button>
+            <h3>${view === TODAY ? 'Today' : esc(dayName(a.day0 + view))} · ${esc(a.d.zone)} time</h3>
+            <button type="button" class="icon" id="m-next" ${view >= TODAY ? 'disabled' : ''} aria-label="Day after">›</button></div>
+          ${sheet(a, view)}
+          ${breachesOn(a, view).length ? `<ul class="breaches">${breachesOn(a, view).map((b) => `<li>${esc(b.message)}</li>`).join('')}</ul>` : ''}
+          ${changes(a, view)}
+        </section></div>`;
+      root.querySelectorAll('.drv-item').forEach((b) => b.addEventListener('click', () => {
+        selected = b.dataset.id;
+        view = TODAY;
+        root.dataset.detail = 'on';
+        render();
+      }));
+      root.querySelector('#m-back').addEventListener('click', () => { root.dataset.detail = ''; render(); });
+      root.querySelector('#m-prev').addEventListener('click', () => { view--; render(); });
+      root.querySelector('#m-next').addEventListener('click', () => { view++; render(); });
+    }
+
+    render();
+    window.addEventListener('fleet-change', render);
+    window.addEventListener('storage', (e) => { if (e.key === STORE) render(); });
+    let resizing = 0;
+    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(render, 200); });
+    setInterval(render, 30000);
+  }
+
+  window.Fleet = { mountDriver, mountManager, analyse, sampleDrivers };
+})();
