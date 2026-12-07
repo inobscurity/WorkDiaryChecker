@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Work Diary — phone test</title>
+  <meta name="theme-color" content="#0d6b67">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@700&display=swap">
+  <link rel="stylesheet" href="fleet.css">
+</head>
+<body class="fleet">
+  <div id="app" class="fleet"></div>
+  <div id="mgr-overlay" class="live-mgr" hidden>
+    <div class="live-mgr-bar"><b>Manager's app: what your record keeper would see</b><button type="button" class="primary" id="mgr-close">Back to the diary</button></div>
+    <div id="mgr-app" class="fleet"></div>
+  </div>
+  <script src="live-flag.js"></script>
+  <script src="../rules.js"></script>
+  <script src="ewd-kit.js"></script>
+  <script src="fleet.js"></script>
+  <script src="compliance.js"></script>
+  <script src="live-start.js"></script>
+</body>
+</html>

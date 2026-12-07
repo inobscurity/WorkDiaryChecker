@@ -16,7 +16,9 @@
   const SPH = 60 / SLOT_MIN; // slots an hour
   const TODAY = 28; // days 0-27 are the 28 days before today; day 29 is tomorrow, for planning
   const N = (TODAY + 2) * SPD;
-  const STORE = 'fleet-mockup-v1';
+  // The phone test version (live.html) keeps its record apart from the mock-up's sample data.
+  const KEY = window.FLEET_LIVE ? 'fleet-live' : 'fleet-mockup';
+  const STORE = `${KEY}-v1`;
 
   const ZONES = {
     QLD: 'Australia/Brisbane', NSW: 'Australia/Sydney', ACT: 'Australia/Sydney', VIC: 'Australia/Melbourne',
@@ -65,7 +67,7 @@
     return t;
   }
   // The mock-up's clock. "Skip to next alarm" moves it forward; a real app uses the phone's clock.
-  const CLOCK = 'fleet-mockup-clock';
+  const CLOCK = `${KEY}-clock`;
   let clockOffset = 0;
   try { clockOffset = +localStorage.getItem(CLOCK) || 0; } catch (e) { /* no storage: real time */ }
   const nowMs = () => Date.now() + clockOffset;
@@ -784,6 +786,34 @@
     major: 'Needs fixing soon: OK to drive with care',
     unsafe: "Unsafe: don't drive until it's fixed",
   };
+  // ---- Live GPS (the phone test version) ------------------------------------------------------
+
+  // Towns to name a GPS position after, so no location goes to an outside service. The driver can
+  // reword the location after each change.
+  const TOWNS = (`QLD Brisbane -27.47 153.03|QLD Gold Coast -28.02 153.40|QLD Ipswich -27.61 152.76|QLD Toowoomba -27.56 151.95|QLD Caboolture -27.08 152.95|QLD Maroochydore -26.65 153.09|QLD Caloundra -26.80 153.13|QLD Nambour -26.63 152.96|QLD Logan -27.64 153.11|QLD Beaudesert -27.99 153.00|QLD Gatton -27.56 152.28|QLD Gympie -26.19 152.66|QLD Maryborough -25.54 152.70|QLD Hervey Bay -25.29 152.84|QLD Bundaberg -24.87 152.35|QLD Childers -25.24 152.28|QLD Gin Gin -24.99 151.95|QLD Gladstone -23.84 151.25|QLD Biloela -24.40 150.51|QLD Rockhampton -23.38 150.51|QLD Yeppoon -23.13 150.74|QLD Mackay -21.14 149.19|QLD Proserpine -20.40 148.58|QLD Bowen -20.01 148.25|QLD Townsville -19.26 146.82|QLD Ingham -18.65 146.16|QLD Cairns -16.92 145.77|QLD Charters Towers -20.08 146.26|QLD Mount Isa -20.73 139.49|QLD Cloncurry -20.71 140.51|QLD Longreach -23.44 144.25|QLD Emerald -23.53 148.16|QLD Moranbah -22.00 148.05|QLD Roma -26.57 148.79|QLD Miles -26.66 150.18|QLD Chinchilla -26.74 150.63|QLD Dalby -27.18 151.26|QLD Kingaroy -26.54 151.84|QLD Warwick -28.22 152.03|QLD Stanthorpe -28.65 151.93|QLD Goondiwindi -28.55 150.31|QLD St George -28.04 148.58|QLD Charleville -26.40 146.24|`
+    + `NSW Sydney -33.87 151.21|NSW Penrith -33.75 150.69|NSW Campbelltown -34.07 150.82|NSW Newcastle -32.93 151.78|NSW Gosford -33.43 151.34|NSW Wollongong -34.42 150.89|NSW Nowra -34.88 150.60|NSW Bega -36.67 149.84|NSW Cooma -36.24 149.12|NSW Queanbeyan -35.35 149.23|NSW Goulburn -34.75 149.72|NSW Yass -34.84 148.91|NSW Gundagai -35.07 148.10|NSW Tarcutta -35.28 147.74|NSW Holbrook -35.73 147.32|NSW Albury -36.08 146.92|NSW Wagga Wagga -35.12 147.37|NSW Narrandera -34.75 146.55|NSW Griffith -34.29 146.04|NSW Hay -34.51 144.84|NSW Deniliquin -35.53 144.96|NSW West Wyalong -33.92 147.21|NSW Forbes -33.38 148.01|NSW Parkes -33.14 148.17|NSW Orange -33.28 149.10|NSW Bathurst -33.42 149.58|NSW Lithgow -33.48 150.16|NSW Mudgee -32.59 149.59|NSW Wellington -32.56 148.94|NSW Dubbo -32.25 148.60|NSW Gilgandra -31.71 148.66|NSW Coonabarabran -31.27 149.28|NSW Narrabri -30.33 149.78|NSW Moree -29.47 149.84|NSW Gunnedah -30.98 150.25|NSW Tamworth -31.09 150.93|NSW Armidale -30.51 151.67|NSW Glen Innes -29.74 151.74|NSW Inverell -29.78 151.11|NSW Tenterfield -29.05 152.02|NSW Muswellbrook -32.27 150.89|NSW Scone -32.05 150.87|NSW Singleton -32.57 151.17|NSW Taree -31.90 152.46|NSW Port Macquarie -31.43 152.91|NSW Kempsey -31.08 152.84|NSW Coffs Harbour -30.30 153.11|NSW Grafton -29.69 152.93|NSW Ballina -28.87 153.56|NSW Lismore -28.81 153.28|NSW Tweed Heads -28.18 153.54|NSW Cobar -31.50 145.84|NSW Bourke -30.09 145.94|NSW Broken Hill -31.95 141.47|ACT Canberra -35.28 149.13|`
+    + `VIC Melbourne -37.81 144.96|VIC Dandenong -37.99 145.21|VIC Geelong -38.15 144.36|VIC Ballarat -37.56 143.85|VIC Bendigo -36.76 144.28|VIC Seymour -37.03 145.14|VIC Euroa -36.75 145.57|VIC Benalla -36.55 145.98|VIC Shepparton -36.38 145.40|VIC Wangaratta -36.36 146.31|VIC Wodonga -36.12 146.89|VIC Echuca -36.13 144.75|VIC Swan Hill -35.34 143.55|VIC Mildura -34.19 142.16|VIC Horsham -36.71 142.20|VIC Ararat -37.28 142.93|VIC Warrnambool -38.38 142.48|VIC Traralgon -38.20 146.54|VIC Sale -38.11 147.07|VIC Bairnsdale -37.83 147.61|`
+    + `SA Adelaide -34.93 138.60|SA Murray Bridge -35.12 139.27|SA Tailem Bend -35.25 139.45|SA Bordertown -36.31 140.77|SA Mount Gambier -37.83 140.78|SA Renmark -34.18 140.75|SA Port Pirie -33.19 138.02|SA Port Augusta -32.49 137.77|SA Whyalla -33.03 137.58|SA Ceduna -32.13 133.68|SA Coober Pedy -29.01 134.75|`
+    + `WA Perth -31.95 115.86|WA Northam -31.65 116.67|WA Bunbury -33.33 115.64|WA Albany -35.02 117.88|WA Esperance -33.86 121.89|WA Norseman -32.20 121.78|WA Kalgoorlie -30.75 121.47|WA Geraldton -28.77 114.61|WA Carnarvon -24.88 113.66|WA Newman -23.36 119.73|WA Karratha -20.74 116.85|WA Port Hedland -20.31 118.60|WA Broome -17.96 122.24|`
+    + `NT Darwin -12.46 130.84|NT Katherine -14.47 132.26|NT Tennant Creek -19.65 134.19|NT Alice Springs -23.70 133.88|TAS Hobart -42.88 147.33|TAS Launceston -41.43 147.14|TAS Devonport -41.18 146.35|TAS Burnie -41.05 145.91`)
+    .split('|').map((x) => { const m = /^(\w+) (.+) (-?[\d.]+) (-?[\d.]+)$/.exec(x); return [m[2], m[1], +m[3], +m[4]]; });
+  function kmBetween(la1, lo1, la2, lo2) {
+    const r = Math.PI / 180;
+    const a = Math.sin(((la2 - la1) * r) / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(((lo2 - lo1) * r) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+  }
+  // "Gympie" when in town, else "18 km NW of Gympie", with the town's state.
+  function nameFor(lat, lon) {
+    let best = null;
+    let bd = Infinity;
+    TOWNS.forEach((t) => { const d = kmBetween(lat, lon, t[2], t[3]); if (d < bd) { bd = d; best = t; } });
+    if (!best) return ['', '', lat, lon];
+    if (bd < 3) return [best[0], best[1], lat, lon];
+    const ang = (Math.atan2((lon - best[3]) * Math.cos((lat * Math.PI) / 180), lat - best[2]) * 180) / Math.PI;
+    const dir = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((ang + 360) % 360) / 45) % 8];
+    return [`${Math.round(bd)} km ${dir} of ${best[0]}`, best[1], lat, lon];
+  }
+
   // Notes added to a defect report afterwards, by the driver or the record keeper.
   const defectNotes = (zone, x) => ((x.notes || []).length ? `<ul class="df-notes">${x.notes.map((n) => `<li><small>${esc(when(zone, n.t))} · ${esc(n.by)}</small> ${esc(n.text || '')}${n.photos ? ` <small>(${n.photos} photo${n.photos === 1 ? '' : 's'} added)</small>` : ''}</li>`).join('')}</ul>` : '');
 
@@ -857,6 +887,50 @@
     let sheetMsg = '';
     let simSpeed = 0;
     let gpsOn = true;
+    // The phone test version reads the phone's own GPS.
+    const live = !!opts.live;
+    let fix = null; // { lat, lon, acc, kmh, t }
+    let gpsMsg = live ? 'Waiting for GPS…' : '';
+    let liveKm = 0; // GPS distance since the last change, for the odometer
+    let lastTrack = null;
+    if (live) {
+      gpsOn = false;
+      if (clockOffset) setClock(0);
+      if (!navigator.geolocation) gpsMsg = 'This browser has no GPS. Type locations in.';
+      else navigator.geolocation.watchPosition((p) => {
+        const c = p.coords;
+        const t = Date.now();
+        let kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : null;
+        if (fix && c.accuracy <= 60) {
+          const d = kmBetween(fix.lat, fix.lon, c.latitude, c.longitude);
+          if (kmh == null) kmh = t > fix.t ? (d / ((t - fix.t) / 3600000)) : 0;
+          if (d > Math.max(0.015, c.accuracy / 1000)) liveKm += d;
+        }
+        fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, kmh: Math.max(0, kmh || 0), t };
+        gpsOn = true;
+        gpsMsg = '';
+        // A breadcrumb now and then for the manager's map: every 2 minutes while moving, and
+        // every 15 minutes when stopped.
+        const moving = fix.kmh > REST_LOCK_KMH;
+        if (!lastTrack || t - lastTrack.t > (moving ? 120000 : 900000)) {
+          const me = loadMe();
+          if (me && complete(me)) {
+            lastTrack = { t, lat: +fix.lat.toFixed(5), lon: +fix.lon.toFixed(5), kmh: Math.round(fix.kmh) };
+            me.track = [...(me.track || []), lastTrack].filter((x) => t - x.t < 28 * 86400000);
+            saveMe(me, { touch: false });
+          }
+        }
+      }, (err) => {
+        gpsOn = false;
+        gpsMsg = err.code === 1 ? 'GPS is off for this page. Allow location for this site in the browser, then reload.' : 'No GPS fix yet. Type locations in if it doesn\'t come.';
+      }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+      // Keep the screen on while the app is open.
+      let lock = null;
+      const wake = async () => { try { if (document.visibilityState === 'visible' && navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch (e) { lock = null; } };
+      document.addEventListener('visibilitychange', wake);
+      wake();
+      setInterval(() => { if (fix && Date.now() - fix.t > 60000) { gpsOn = false; gpsMsg = 'GPS signal lost.'; } }, 5000);
+    }
     const readings = [];
     let movingShown = false;
     let movePrompted = false;
@@ -866,6 +940,7 @@
       while (readings.length && readings[0].t < t - SPEED_WINDOW_S * 1000) readings.shift();
     }
     function gpsReading() {
+      if (live) return fix && Date.now() - fix.t < 15000 ? fix.kmh : 0;
       const noise = (Math.random() - 0.5) * (simSpeed ? 4 : 1.5);
       const jump = simSpeed < 10 && Math.random() < 0.05 ? 8 + Math.random() * 12 : 0;
       return Math.max(0, simSpeed + noise + jump);
@@ -878,6 +953,7 @@
     const lastSpeed = () => (readings.length ? readings[readings.length - 1].v : 0);
     for (let k = 0; k < SPEED_WINDOW_S; k++) readings.push({ t: Date.now() - (SPEED_WINDOW_S - k) * 1000, v: 0 });
     function speedText() {
+      if (live) return fix ? `GPS ±${Math.round(fix.acc)} m · ${Math.round(lastSpeed())} km/h now · ${SPEED_WINDOW_S}-second average ${Math.round(avgSpeed())} km/h` : gpsMsg;
       return `Last GPS reading ${Math.round(lastSpeed())} km/h · ${SPEED_WINDOW_S}-second average ${Math.round(avgSpeed())} km/h`;
     }
     const fired = new Set();
@@ -907,6 +983,10 @@
     // Data goes to the record keeper (through the provider's server) on every change and every
     // 15 minutes, when there is a connection (EWD Standards s 19, 20).
     function sync(me) {
+      if (live && !!(me.sync || {}).offline !== !navigator.onLine) {
+        me.sync = { ...(me.sync || {}), offline: !navigator.onLine, offlineSince: navigator.onLine ? null : nowMs() };
+        saveMe(me, { touch: false });
+      }
       const s = me.sync || {};
       if (s.offline) return;
       const dirty = (me.updated || 0) > (s.lastSent || 0);
@@ -983,14 +1063,14 @@
           <label id="f-wwd-wrap" hidden>Written work diary number <small>on its cover</small><input id="f-wwd-no" maxlength="12"></label>
           <p class="hint">Keep your written diary with you for 28 days. Make your last entry in it in 15-minute blocks; from here on time is counted to the minute.</p></fieldset>
           <label class="check"><input type="checkbox" id="f-consent" required> I agree to my licence details going to the app's provider to make my unique driver identifier, and to my diary going to my record keeper. <button type="button" class="link" id="f-privacy">How my information is used</button></label>` : ''}
-        ${first ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with four weeks of sample entries, to try it out</label>' : ''}
+        ${first && !live ? '<label class="check"><input type="checkbox" id="f-sample" checked> Start with four weeks of sample entries, to try it out</label>' : ''}
         <p class="form-msg" id="f-msg" role="alert"></p>
         <div class="form-buttons">${first || finish ? '' : '<button type="button" class="ghost" id="f-cancel">Cancel</button>'}<button type="submit" class="primary">${first ? 'Start' : 'Save'}</button></div>
       </form>`;
     }
 
     function fleetDrivers(me) {
-      return linkPartner(sampleDrivers(nowMs()), me).filter((d) => !me || d.name !== me.name);
+      return linkPartner(live ? [] : sampleDrivers(nowMs()), me).filter((d) => !me || d.name !== me.name);
     }
     function coOptions(me) {
       const cur = me && me.coDriver ? me.coDriver.id : '';
@@ -1137,6 +1217,55 @@
       </form>`;
     }
 
+    // Everything the phone would send to the record keeper's server: the driver's details, every
+    // entry, check, defect (with photos), fault and note, and the breadcrumbs for the map. The PIN
+    // and display settings stay on the phone; an officer's email address is never sent (s 33).
+    function payload(me) {
+      const strip = (x) => { const { pin, display, coNote, coInvite, ...rest } = x; return rest; };
+      const r = strip(me);
+      return {
+        sentAt: iso(me.zone, nowMs()),
+        system: { ...window.EWDKit.SYSTEM, device: window.EWDKit.device.text(), os: window.EWDKit.device.os },
+        driver: { name: r.name, licence: r.licence, dob: r.dob, udi: udi(me), phone: r.phone, base: r.base, baseTimeZone: r.zone, recordLocation: r.recordLocation, vehicle: r.rego, option: optionText(me), accreditation: r.accreditation, coDriver: r.coDriver, switchedFromWrittenDiary: r.wwd },
+        entries: (r.events || []).map((e) => ({ ...e, time: iso(me.zone, e.t), entryTimestamp: iso(me.zone, e.created || e.t) })),
+        removedEntries: r.removed || [],
+        confirmations: r.confirmations || [], confirmedTo: r.confirmedTo ? iso(me.zone, r.confirmedTo) : null,
+        complianceChecks: (r.cvChecks || []).map((c) => ({ ...c, start: iso(me.zone, c.t), end: c.end ? iso(me.zone, c.end) : null })),
+        officerAnnotations: r.annotations || [],
+        reports: (r.reports || []).map(({ to, ...x }) => x),
+        preStartChecks: r.prestarts || [],
+        defects: r.defects || [],
+        faults: r.faults || [],
+        notes: (r.notes || []).concat(r.coLog || [], (r.optionLog || []).map((h) => ({ t: h.t, text: `Work option changed to ${h.ruleset}` }))),
+        locationTrack: r.track || [],
+      };
+    }
+    function sentSheet(me) {
+      const p = payload(me);
+      const z = me.zone;
+      const kb = (str) => Math.round(str.length * 0.75 / 1024);
+      const readable = JSON.stringify(p, (k, v) => (typeof v === 'string' && v.startsWith('data:image') ? `[photo, ${kb(v)} KB]` : v), 2);
+      const rows = (list, cols) => (list.length ? `<div class="scroll"><table class="changes"><tbody>${list.map((x) => `<tr>${cols.map((c) => `<td>${c(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="small">None.</p>');
+      const placeTxt = (pl) => (pl && pl[0] ? esc(`${pl[0]} ${pl[1]}`) + (pl[2] != null ? ` <small>${pl[2].toFixed(5)}, ${pl[3].toFixed(5)}</small>` : '') : '<small>no GPS</small>');
+      return `<div class="sheet-form sent"><h2>What the manager would get</h2>
+        <p class="small">In the real app this goes to your record keeper's server as it happens (or when the phone gets signal back). Here it stays on this phone. ${me.sync && me.sync.lastSent ? `Last "sent" ${esc(when(z, me.sync.lastSent))}.` : ''}</p>
+        <h3>Driver and phone</h3><dl class="kv"><dt>Driver</dt><dd>${esc(me.name)} · ${esc(udi(me))}</dd><dt>Vehicle</dt><dd>${esc(me.rego)} · ${esc(optionText(me))}</dd><dt>Base</dt><dd>${esc(me.base)} · ${esc(z)} time</dd><dt>Phone</dt><dd>${esc(p.system.device)} · ${esc(p.system.os)}</dd></dl>
+        <h3>Work and rest entries (${p.entries.length})</h3>
+        ${rows((me.events || []).slice().reverse(), [(e) => esc(when(z, e.t)), (e) => (e.type === 'W' ? 'Work' : 'Rest'), (e) => `${esc(entryLoc(e))}${e.place && e.place[2] != null ? ` <small>${e.place[2].toFixed(5)}, ${e.place[3].toFixed(5)}</small>` : ''}`, (e) => (e.odo != null ? `${e.odo} km` : '—'), (e) => esc(entryNotes(e).join('; ')) || ''])}
+        <h3>Compliance checks (${p.complianceChecks.length})</h3>
+        ${rows((me.cvChecks || []).slice().reverse(), [(c) => esc(when(z, c.t)), (c) => placeTxt(c.place), (c) => (c.end ? `ended ${esc(wall(z, c.end).text)}` : 'open now')])}
+        <h3>Pre-start checks (${p.preStartChecks.length})</h3>
+        ${rows((me.prestarts || []).slice().reverse(), [(x) => esc(when(z, x.t)), (x) => esc(x.rego), (x) => (x.method === 'other' ? 'done another way' : `${(x.defects || []).length} defect(s)`)])}
+        <h3>Defects (${p.defects.length})</h3>
+        ${(me.defects || []).length ? `<ul class="df-list">${me.defects.slice().reverse().map((x) => `<li><b>${esc(x.rego)} · ${esc(x.part)}</b> <span class="df-${x.severity}">${esc(DEFECT_LEVELS[x.severity].split(':')[0])}</span><small>${esc(when(z, x.t))} · ${placeTxt(x.place)} · ${x.status}</small><p>${esc(x.text)}</p>${photoStrip(x.photos)}${defectNotes(z, x)}</li>`).join('')}</ul>` : '<p class="small">None.</p>'}
+        <h3>Faults (${p.faults.length})</h3>
+        ${rows((me.faults || []).slice().reverse(), [(f) => esc(when(z, f.t)), (f) => esc(f.text)])}
+        <h3>Location track (${p.locationTrack.length} points)</h3>
+        <p class="small">A position every 2 minutes while moving and every 15 minutes when stopped, for the manager's map.${p.locationTrack.length ? ` From ${esc(when(z, p.locationTrack[0].t))} to ${esc(when(z, p.locationTrack[p.locationTrack.length - 1].t))}.` : ''}</p>
+        <details><summary>The data itself (JSON, ${Math.round(JSON.stringify(p).length / 1024)} KB)</summary><pre class="json">${esc(readable)}</pre></details>
+        <div class="form-buttons stack"><button type="button" class="primary" id="sent-dl">Save it as a file</button>${navigator.share ? '<button type="button" class="ghost" id="sent-share">Share it (email, messages…)</button>' : ''}<button type="button" class="ghost" id="f-cancel">Close</button></div></div>`;
+    }
+
     function noteSheet(me, id) {
       const x = (me.defects || []).find((v) => v.id === id);
       if (!x) return '<div class="sheet-form"><p>That report has gone.</p><div class="form-buttons"><button type="button" class="ghost" id="f-cancel">Close</button></div></div>';
@@ -1280,7 +1409,7 @@
           codriver: () => coPicker(me), menu: () => menuSheet(me), confirm: () => confirmSheet(me), add: () => addSheet(me),
           fix: () => fixSheet(me, sheetOpen.slice(4)), twoup: () => twoUpSheet(me), signout: () => signOutSheet(me),
           fault: () => faultSheet(me), defect: () => defectSheet(me), privacy: () => privacySheet(me),
-          dfnote: () => noteSheet(me, sheetOpen.slice(7)), prestart: () => prestartSheet(me), psskip: () => prestartSkipSheet(me),
+          sent: () => sentSheet(me), dfnote: () => noteSheet(me, sheetOpen.slice(7)), prestart: () => prestartSheet(me), psskip: () => prestartSkipSheet(me),
         }[kind];
         if (html) {
           root.innerHTML = wrap(html());
@@ -1349,7 +1478,13 @@
         <div class="strip-foot"><span>Drag the sheet to look back</span>${follow ? '' : '<button type="button" class="link" id="d-now">Back to now</button>'}</div>
         ${changes(a, view, { fix: canFix(me) })}
         <p class="add-line"><button type="button" class="link" id="d-add">Add a missed entry</button></p>
-        <div class="demo"><h3>Mock-up controls</h3>
+        ${live ? `<div class="demo live"><h3>Phone test</h3>
+          <p class="gps" id="d-gps">${esc(speedText())}</p>
+          <p>Your record stays on this phone. Keep this page open with the screen on; tap Work or Rest before you set off and after you stop, not while driving.</p>
+          <button type="button" class="primary" id="d-sent">What the manager would get</button>
+          <button type="button" class="ghost" id="d-mgr">See it in the manager's app</button>
+        </div>
+        <p class="foot">Phone test version. <button type="button" class="link" id="d-reset">Delete this record and start again</button></p>` : `<div class="demo"><h3>Mock-up controls</h3>
           <p>A real app reads the speed from the phone's GPS. Here the readings are simulated, with the odd GPS jump while stopped. Rest locks when the ${SPEED_WINDOW_S}-second average is over ${REST_LOCK_KMH} km/h.</p>
           <div class="seg" role="group" aria-label="Simulated speed">${[[0, 'Stopped'], [4, 'Walking'], [15, '15 km/h'], [100, '100 km/h']].map(([v, t]) => `<button type="button" data-speed="${v}" aria-pressed="${simSpeed === v}">${t}</button>`).join('')}</div>
           <p class="gps" id="d-gps">${speedText()}</p>
@@ -1361,7 +1496,7 @@
           ${twoUp && me.coDriver && me.coDriver.status === 'pending' ? `<p>On ${esc(me.coDriver.name)}'s phone:</p>${inviteCard(me.name, me.rego, partnerSwitch(me), 'sim')}` : `<p>See the request a co-driver gets, as if another driver chose you.</p><button type="button" class="ghost" id="d-invite"${me.coInvite ? ' disabled' : ''}>Get a co-driver request</button>`}
           ${clockOffset ? `<p>The clock is ${hm(Math.abs(clockOffset) / 60000)} ${clockOffset > 0 ? 'ahead' : 'behind'}. <button type="button" class="link" id="d-clock">Back to the real time</button></p>` : '<p>Start work to try the alarms.</p>'}
         </div>
-        <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>`);
+        <p class="foot">Locations are simulated in this mock-up. <button type="button" class="link" id="d-reset">Start again</button></p>`}`);
       bindMain(me, a, px, stripW, moving);
       checkAlarms();
     }
@@ -1611,6 +1746,30 @@
           saveMe(me);
         });
       }
+      if (kind === 'sent') {
+        const file = () => {
+          const name = `fleet-diary-${udi(me) || 'driver'}-${iso(me.zone, nowMs()).slice(0, 16).replace(/[-:T]/g, '')}.json`;
+          return new File([JSON.stringify(payload(me), null, 2)], name, { type: 'application/json' });
+        };
+        on('#sent-dl', () => {
+          const f = file();
+          const url = URL.createObjectURL(f);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = f.name;
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        });
+        on('#sent-share', async () => {
+          const f = file();
+          try {
+            if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: 'Fleet diary test data' });
+            else await navigator.share({ title: 'Fleet diary test data', text: JSON.stringify(payload(me)) });
+          } catch (e) { /* cancelled */ }
+        });
+      }
       if (kind === 'psskip') {
         root.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', () => {
           const always = b.dataset.skip === 'always';
@@ -1790,13 +1949,19 @@
           if (d !== view) { view = d; render(true); }
         }, 150);
       });
-      on('#d-reset', () => { setClock(0); fired.clear(); hideAlarm(); saveMe(null); });
+      on('#d-reset', () => {
+        if (live && !window.confirm('Delete the whole record on this phone and start again?')) return;
+        setClock(0); fired.clear(); hideAlarm(); saveMe(null);
+      });
+      on('#d-sent', () => { sheetOpen = 'sent'; render(); });
+      on('#d-mgr', () => window.dispatchEvent(new Event('fleet-show-manager')));
     }
 
     // The Compliance View, for an authorised officer (EWD Standards s 16, Part 4). It covers the app
     // until the driver signs back out of it with their PIN.
     // Where the phone is now (the simulated GPS position), or blank with no GPS.
     function herePlace(me) {
+      if (live) return gpsOn && fix ? nameFor(+fix.lat.toFixed(5), +fix.lon.toFixed(5)) : ['', '', null, null];
       if (!gpsOn) return ['', '', null, null];
       const p = analyse(me, nowMs()).pos;
       return [p[0], p[1], p[2], p[3]];
@@ -1946,7 +2111,8 @@
       const route = ROUTES[me.route] || ROUTES.bruce;
       let place = last && last.place && last.place[2] != null ? last.place : route[0];
       if (last && last.type === 'W') place = nextStop(me.events, me.route);
-      const odo = last && last.odo != null ? Math.round(last.odo + (last.type === 'W' ? roadKm(last.place, place) : 0)) : 412000;
+      let odo = last && last.odo != null ? Math.round(last.odo + (last.type === 'W' ? roadKm(last.place, place) : 0)) : 412000;
+      if (live) { place = herePlace(me); odo = last && last.odo != null ? Math.round(last.odo + liveKm) : null; liveKm = 0; }
       if (!gpsOn) place = ['', '', null, null];
       const co = RULESETS[me.ruleset].twoUp && coConfirmed(me) ? me.coDriver.name : undefined;
       me.events.push({ id: newId(), t: nowMs(), type, place, odo, rego: me.rego, co, created: nowMs(), origin: 'EWD' });
@@ -2092,7 +2258,7 @@
     // Escalation: if the manager hasn't acknowledged a rest warning within `delay` minutes, the
     // supervisor gets a text. Simulated here; a real build sends it from the server through an
     // SMS service, so it goes even when nobody has the console open.
-    const MGR = 'fleet-mockup-manager';
+    const MGR = `${KEY}-manager`;
     const DEFAULTS = { supName: 'Dana Reid', supPhone: '0491 570 313', delay: 3 };
     function loadSettings() {
       try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(MGR) || '{}') }; } catch (e) { return { ...DEFAULTS }; }
@@ -2250,7 +2416,7 @@
     // Entries the record keeper made from a written work diary, for the sample drivers. (This
     // device's driver keeps them in their own record, so they show in the Compliance View too.)
     // Defects the record keeper has marked fixed, for the sample drivers.
-    const FIXES = 'fleet-mockup-defect-fixes';
+    const FIXES = `${KEY}-defect-fixes`;
     function loadFixes() {
       try { return JSON.parse(localStorage.getItem(FIXES) || '{}') || {}; } catch (e) { return {}; }
     }
@@ -2353,7 +2519,7 @@
       }));
     }
 
-    const HIST = 'fleet-mockup-historic';
+    const HIST = `${KEY}-historic`;
     function loadHist() {
       try { return JSON.parse(localStorage.getItem(HIST) || '{}') || {}; } catch (e) { return {}; }
     }
@@ -2365,7 +2531,7 @@
       const me = loadMe();
       const hist = loadHist();
       const fixes = loadFixes();
-      const list = linkPartner(sampleDrivers(now), me)
+      const list = linkPartner(opts.live ? [] : sampleDrivers(now), me)
         .map((d) => (hist[d.id] ? { ...d, events: d.events.concat(hist[d.id]).sort((x, y) => x.t - y.t) } : d))
         .map((d) => (d.defects ? { ...d, defects: d.defects.map((x) => (fixes[x.id] ? { ...x, ...fixes[x.id], notes: (x.notes || []).concat(fixes[x.id].notes || []) } : x)) } : d));
       if (me) {

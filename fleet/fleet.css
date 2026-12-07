@@ -581,3 +581,14 @@ body.fleet{margin:0;min-height:100vh}
 .photo-view.in-host{position:absolute}
 .photo-view img{max-width:100%;max-height:80vh;border-radius:8px}
 .photo-view p{margin:0;color:#fff;font-size:14px}
+/* Phone test version */
+.demo.live .gps{font-size:14px;color:var(--muted);margin:0}
+.demo.live button{width:100%;margin-top:6px}
+.live-mgr{position:fixed;inset:0;z-index:900;overflow:auto;background:var(--bg)}
+.live-mgr[hidden]{display:none}
+.live-mgr-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.sent h3{margin:16px 0 6px}
+.sent .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:14px}
+.sent .kv dt{color:var(--muted)}
+.sent .kv dd{margin:0}
+.sent pre.json{max-height:50vh;overflow:auto;font-size:11px;background:var(--panel);padding:8px;border-radius:8px;white-space:pre-wrap;word-break:break-all}

@@ -78,7 +78,7 @@
 
   // This phone's driver keeps annotations and reports in their own record. Opened from the manager
   // app for another driver, they're kept in a shared store. (A real build keeps both on the server.)
-  const SHARED = 'fleet-mockup-cv';
+  const SHARED = window.FLEET_LIVE ? 'fleet-live-cv' : 'fleet-mockup-cv';
   function loadShared() {
     try { return JSON.parse(localStorage.getItem(SHARED) || '{}') || {}; } catch (e) { return {}; }
   }

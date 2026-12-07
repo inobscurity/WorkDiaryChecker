@@ -58,3 +58,14 @@ All times are counted on the clock of the driver's base state, even when the dri
 - An SMS service, with the escalation run on the server so texts go even when no console is open.
 - Drivers' consent and a privacy policy for location tracking.
 - NHVR approval as an electronic work diary (EWD) if it is to replace the written work diary. Without approval it can only be a fatigue monitoring aid alongside the written diary. `COMPLIANCE.md` lists what approval needs beyond this mock-up: the server and its 3-year record, data exchange with the NHVR in the Schedule A JSON format, report email, security and testing.
+
+## Phone test version (`live.html`)
+
+The driver app on the phone's real GPS and clock, for a test drive. The record stays on the phone
+(kept apart from the mock-up's sample data). Locations are named from a built-in list of towns
+("18 km NW of Gympie"), so no position goes to an outside service; a breadcrumb is kept every
+2 minutes while moving and every 15 minutes when stopped. The screen is kept on while the page is
+open. At the end, **What the manager would get** shows everything the phone would send (entries,
+checks, pre-starts, defects with photos, faults, notes, track), with the raw data, a Save button and
+Share. **See it in the manager's app** opens the manager view with just this driver. GPS needs the
+page served over HTTPS. Set Work or Rest before setting off and after stopping, never while driving.
