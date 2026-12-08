@@ -901,6 +901,18 @@
     graphWrap.append(graph);
     rows.append(label('MY WORK'), graphWrap, printField('Total Work:', formatHours(work), 'ps-total'));
     rows.append(label('MY REST'), printField('Total Rest:', formatHours(rest), 'ps-total'));
+    // The BREACH line, as on screen: a red block under every 15 minutes marked in breach, so a
+    // breach stands out at a glance.
+    const strip = svgEl('svg', { viewBox: '0 0 960 10', preserveAspectRatio: 'none', class: 'ps-svg ps-breach-strip' });
+    for (let q = 0; q < SLOTS_PER_DAY; q++) {
+      if (!breachAt.has(base + q) || (q > 0 && breachAt.has(base + q - 1))) continue;
+      let e = q;
+      while (e < SLOTS_PER_DAY && breachAt.has(base + e)) e++;
+      strip.append(svgEl('rect', { x: q * 10, y: 0, width: (e - q) * 10, height: 10, class: 'g-breach-block' }));
+    }
+    const breachLabel = label('BREACH');
+    breachLabel.classList.add('ps-label-breach');
+    rows.append(breachLabel, strip, el('div', 'ps-breach-end'));
     rows.append(el('div', 'ps-label ps-blank'), axis());
     acts.append(rows);
     ps.append(acts);
