@@ -84,6 +84,12 @@ served over HTTPS.
 After changing any file, update `CACHE` in `sw.js` (for example `work-diary-checker-v2`) so
 installed copies pick up the new version.
 
+## Rules engine
+
+`rules.js` is shared with Mercury Work Diary (a separate, private repo), which uses the same file
+to count by the minute (`EWD.withSlotMinutes(1)`). Keep the two copies identical: make a rule fix in
+one and copy the file to the other.
+
 ## Tests
 
 ```sh
