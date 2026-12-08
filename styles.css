@@ -476,7 +476,7 @@ body.detail-open { padding-bottom: 260px; }
 .ps-side { background: var(--ps-grey); color: #fff; writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; font-weight: 700; letter-spacing: 0.08em; font-size: 7pt; }
 .ps-rows {
   display: grid; grid-template-columns: 24mm 1fr 25mm;
-  grid-template-rows: 15mm 15mm 1fr 5.5mm 5mm 12mm 12mm 5mm;
+  grid-template-rows: 15mm 15mm 1fr 5.5mm 5mm 12mm 12mm 3.5mm 5mm;
   min-height: 0;
 }
 .ps-label { border-right: 0.3mm solid #000; border-bottom: 0.2mm solid #000; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 0.5mm 1mm; font-size: 6.5pt; }
@@ -514,6 +514,11 @@ body.detail-open { padding-bottom: 260px; }
 .g-pen { stroke: #1a2f6b; stroke-width: 2.2; fill: none; vector-effect: non-scaling-stroke; stroke-linecap: square; }
 .g-line { stroke-linejoin: miter; }
 .g-breach { stroke: #c4161c; }
+.ps-breach-strip { border-bottom: 0.2mm solid #000; }
+.g-breach-block { fill: #c4161c; }
+.ps-label-breach { color: #c4161c; }
+.ps-label-breach strong { font-size: 6pt; }
+.ps-breach-end { border-left: 0.3mm solid #000; border-bottom: 0.2mm solid #000; }
 .ps-bottom { display: grid; grid-template-columns: 95mm 1fr; gap: 6mm; height: 34mm; }
 .ps-sign { display: flex; flex-direction: column; gap: 0.8mm; justify-content: flex-end; }
 .ps-small { font-size: 6pt; }
