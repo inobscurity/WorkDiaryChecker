@@ -84,14 +84,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .earlier-error { font-size: 0.8rem; color: var(--red); }
 
 .rounding-note { margin: 0 0 10px; padding: 6px 10px; border-radius: 6px; background: #fff6d6; border: 1px solid #ecd27a; font-size: 0.88rem; max-width: 80ch; }
-.prior-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 4px; }
-.prior-sheets { display: inline-flex; border: 1px solid var(--diary); border-radius: 6px; overflow: hidden; }
-.prior-choice {
-  padding: 6px 14px; min-height: 38px; border: 0; border-left: 1px solid var(--diary); background: #fff;
-  color: var(--diary); font-weight: 600; cursor: pointer;
-}
-.prior-choice:first-child { border-left: 0; }
-.prior-choice.active { background: var(--diary); color: #fff; }
 #prior-sheets-help { display: block; margin: 0 0 10px; }
 
 .rest-before { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--paper-edge); }
@@ -173,6 +165,7 @@ input.invalid { border-color: var(--red) !important; outline: 1px solid var(--re
   background: #fff; color: var(--diary); font-weight: 600; cursor: pointer;
 }
 .day-before-toggle.confirming { background: var(--red); border-color: var(--red); border-style: solid; color: #fff; }
+.day-before-toggle:disabled { opacity: 0.5; cursor: default; }
 .day-before-note { font-size: 0.85rem; color: var(--muted); }
 .sheet.sheet-before { border-style: dashed; }
 .sheet.sheet-before .sheet-head { background: #4f6f6c; }
@@ -213,6 +206,9 @@ input.invalid { border-color: var(--red) !important; outline: 1px solid var(--re
 .plan-left { font-size: 0.8rem; color: var(--muted); }
 .plan-text { display: flex; flex-direction: column; min-width: 0; }
 .plan-text span { font-size: 0.88rem; color: var(--muted); }
+.next-rests { margin: 16px 0; }
+.next-rests h2 { margin: 0; font-size: 1.05rem; }
+.plan-item.plan-clear-row .plan-time { color: var(--green); }
 .planner-note { margin: 10px 0 0; font-size: 0.8rem; color: var(--muted); max-width: 80ch; }
 
 /* ---- Limits table ---- */

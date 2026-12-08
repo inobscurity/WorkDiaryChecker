@@ -67,10 +67,6 @@
       <p class="rounding-note"><strong>Enter hours in quarter hours</strong> (.25, .5 or .75). If the
         minutes fall between quarter hours, always round <strong>up</strong> to the next quarter hour:
         38 hours 10 minutes is 38.25, and 38 hours 40 minutes is 38.75.</p>
-      <div class="prior-row">
-        <span class="from-label">Sheets to include</span>
-        <div id="prior-sheets" class="prior-sheets" role="group" aria-label="Sheets to include in the 7, 14 and 28 days"></div>
-      </div>
       <p id="prior-sheets-help" class="earlier-dates"></p>
       <div id="earlier-fields" class="earlier-fields"></div>
       <div id="rest-before" class="rest-before">
@@ -112,13 +108,27 @@
       <strong>How to enter time:</strong> each sheet starts as rest all day. Drag your finger or mouse
       along the top <b>WORK</b> line to change that time to work, and along the <b>REST</b> line to change it
       back to rest. Drag along the <b>TWO-UP</b> line to mark two-up driving; drag over it again to rub it
-      out. Each box is 15 minutes. Use <b>Number of sheets</b> to add up to 4 more sheets after the
-      main three; the checks run across all of them. The first sheet is today unless you change its date, and the others follow on from it. The
+      out. Each box is 15 minutes. Use <b>Number of sheets</b> to add up to 25 more sheets after the
+      main three, or <b>Add a sheet before</b> to add one before the first sheet (28 in all); the
+      checks run across all of them. The first sheet is today unless you change its date, and the others follow on from it. The
       orange line marks the time now. Tap a red <b>BREACH</b> bar to see which rule was broken and the
       period it covers. On a phone, scroll a sheet sideways by dragging the hour numbers.
     </p>
 
     <main id="sheets"></main>
+
+    <section id="next-rests" class="planner next-rests" aria-labelledby="next-rests-title">
+      <h2 id="next-rests-title">Your next rest breaks</h2>
+      <p id="next-rests-lead" class="planner-lead"></p>
+      <ol id="next-rests-list" class="planner-list"></ol>
+      <p class="planner-note">For the rules of 24 hours and longer, including the 7, 14 and 28 day
+        rules: the latest each next rest break can start, counting from the end of your last work on
+        the sheets, if you work on without a break from then. Rest after your last work isn't
+        counted as rest already taken. Your entries for before the sheets count too. Where a rule needs more
+        than one rest in its period, the time is for the next one with the others straight after.
+        Shorter limits, in <b>Your next limits</b>, will usually stop you sooner. Plan your rest
+        well before these times.</p>
+    </section>
     <div id="print-sheets" class="print-sheets" aria-hidden="true"></div>
 
     <details class="limits" open>
@@ -135,7 +145,8 @@
         or the operator moves to Heavy Vehicle Accreditation. New operators use Alternative Compliance
         Hours (ACH), which are set on each operator's certificate and are not checked here. Risk
         categories follow Schedule 2 of the regulation, including escalated risk for more than 15½
-        hours work in 24 hours.
+        hours work in 24 hours, more than 154 hours in 14 days or 288 hours in 28 days, and 14-day rest
+        breaches without 30 continuous hours rest covering midnight to 6am on two days in a row.
       </p>
       <div class="table-scroll">
         <table>
@@ -170,7 +181,7 @@
         later major rest break inside a period does not end it. Time before the first sheet counts as
         rest, and rest requirements are only checked for periods that end within the three sheets.
         Totals entered for work before the sheets are checked against the 7, 14 or 28 days ending with
-        the sheet chosen under "Sheets to include".</p>
+        the first sheet.</p>
       <p>This is a guide only. Always check the current requirements with the National Heavy Vehicle
         Regulator (NHVR). AFM hours and Alternative Compliance Hours (ACH) are set on each operator's
         certificate and are not checked here.</p>

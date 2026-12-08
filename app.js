@@ -1,14 +1,15 @@
 (function () {
   'use strict';
 
-  const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
+  const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, nextRests, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
 
-  // Up to eight days are kept: an optional "day before" sheet (page 0), the three main daily
-  // sheets (pages 1 to 3), and up to four extra sheets for the days after (pages 4 to 7). While
+  // Up to 29 days are kept: an optional "day before" sheet (page 0), the three main daily
+  // sheets (pages 1 to 3), and up to 25 extra sheets for the days after (pages 4 to 28), so up
+  // to 28 sheets in all: the longest period the rules count. While
   // the day before is hidden it is all rest, which is how time before the sheets is counted.
   // Extra sheets that aren't in use are left out of the checks altogether.
   const MAIN_SHEETS = 3;
-  const MAX_EXTRA = 4;
+  const MAX_EXTRA = 25;
   const PAGES = 1 + MAIN_SHEETS + MAX_EXTRA;
   const FIRST = 1;
   const N = PAGES * SLOTS_PER_DAY;
@@ -36,7 +37,7 @@
   // on the page (the driver's choice, 1 by default) they make up the 7, 14 or 28 days. The day
   // before counts as the first sheet when it is shown.
   function priorSheets() {
-    return [1, 2, 3].includes(state.priorSheets) ? state.priorSheets : 1;
+    return 1;
   }
 
   // The page of the first sheet counted: the day before when shown, otherwise the first sheet.
@@ -180,7 +181,7 @@
     const iso = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
     const hhmm = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '');
     const oneOf = (v, items) => (items.some(([value]) => value === v) ? v : '');
-    const sizes = [3, 4, PAGES].map((d) => d * SLOTS_PER_DAY);
+    const sizes = [3, 4, 8, 15, PAGES].map((d) => d * SLOTS_PER_DAY); // older saves held 3, 4, 8 or 15 days
     if (!RULESETS[raw.ruleset] || !Array.isArray(raw.slots) || !sizes.includes(raw.slots.length)) return null;
     const out = {
       ruleset: raw.ruleset,
@@ -258,8 +259,8 @@
         saved.changes = Object.fromEntries(Object.entries(saved.changes || {})
           .map(([i, v]) => [String(Number(i) + SLOTS_PER_DAY), v]));
       }
-      // Saves from before the extra sheets held four days: add the four days after.
-      if (saved.slots.length === 4 * SLOTS_PER_DAY) {
+      // Older saves held four, eight or fifteen days: add the days after, as rest.
+      if ([4, 8, 15].some((d) => saved.slots.length === d * SLOTS_PER_DAY)) {
         saved.slots = saved.slots.concat(new Array(N - saved.slots.length).fill('R'));
         if (Array.isArray(saved.pair)) saved.pair = saved.pair.concat(new Array(N - saved.pair.length).fill(0));
       }
@@ -274,11 +275,33 @@
       if (!state.dateChosen) state.startDate = firstDateISO();
       // The default is now 1 sheet (ending today, on the first sheet). Saves that never picked
       // a number held the old default of 2.
-      if (!state.priorChosen) state.priorSheets = 1;
+      state.priorSheets = 1;
+      // The day before is no longer shown on its own. A save that showed it gets it as a first
+      // sheet, keeping its entries and dates, while there's room for another sheet.
+      if (state.showDayBefore) {
+        if (state.extraSheets < MAX_EXTRA && state.slots.slice(0, FIRST * SLOTS_PER_DAY).includes('W')) shiftLater(state);
+        state.showDayBefore = false;
+      }
       return state;
     } catch (e) {
       return null;
     }
+  }
+
+  // Moves every entry along a page, so it keeps its date, and adds a sheet at the start. What was
+  // on the day before (page 0) becomes the new first sheet.
+  function shiftLater(st) {
+    const D = SLOTS_PER_DAY;
+    st.slots = new Array(D).fill('R').concat(st.slots.slice(0, N - D));
+    st.pair = new Array(D).fill(0).concat(st.pair.slice(0, N - D));
+    const pages = [blankPage()].concat(st.pages.slice(0, PAGES - 1));
+    st.pages.splice(0, st.pages.length, ...pages);
+    st.changes = Object.fromEntries(Object.entries(st.changes || {})
+      .map(([i, v]) => [Number(i) + D, v]).filter(([i]) => i < N).map(([i, v]) => [String(i), v]));
+    st.startDate = addDays(st.startDate, -1);
+    st.dateChosen = true;
+    st.showDayBefore = false;
+    st.extraSheets = Math.min(MAX_EXTRA, (st.extraSheets || 0) + 1);
   }
 
   // ---- Export and import --------------------------------------------------------------------
@@ -406,16 +429,17 @@
   const sheets = [];
 
   function buildControls() {
-    // Up to four extra sheets after the main three, all checked and printed together.
+    // Up to 25 extra sheets after the main three (28 in all), all checked and printed together.
     const extra = $('#extra-sheets');
     for (let k = 0; k <= MAX_EXTRA; k++) {
-      const opt = el('option', null, k ? `${MAIN_SHEETS + k} sheets (${k} more after the main three)` : `${MAIN_SHEETS} sheets (the main three)`);
+      const opt = el('option', null, `${MAIN_SHEETS + k} sheets`);
       opt.value = String(k);
       extra.append(opt);
     }
     extra.value = String(extraSheets());
     extra.addEventListener('change', () => {
       state.extraSheets = Number(extra.value);
+      syncDayBeforeToggle();
       update(true);
     });
 
@@ -1231,27 +1255,54 @@
     button.type = 'button';
     button.id = 'day-before-toggle';
     const note = el('span', 'day-before-note');
-    bar.append(button, note);
+    const add = el('button', 'day-before-toggle', 'Add a sheet before');
+    add.type = 'button';
+    add.id = 'add-before';
+    add.addEventListener('click', addSheetBefore);
+    bar.append(add, button, note);
     $('#sheets').prepend(bar);
+    button.textContent = 'Delete the first sheet';
     syncDayBeforeToggle = () => {
-      button.textContent = state.showDayBefore ? 'Remove the day before' : 'Show the day before';
-      note.textContent = state.showDayBefore
-        ? 'It counts as the first of the "Sheets to include" in Work before these sheets.'
-        : 'Only needed if you worked late on the day before the first sheet. Without it, that day counts as rest.';
+      add.disabled = extraSheets() >= MAX_EXTRA;
+      add.title = add.disabled ? `${MAIN_SHEETS + MAX_EXTRA} sheets is the most` : 'Adds a sheet for the day before the first sheet';
+      button.hidden = extraSheets() <= 0;
+      note.textContent = button.hidden
+        ? 'Add a sheet before if you worked on the day before the first sheet. Without it, time before the first sheet counts as rest.'
+        : 'Deleting the first sheet removes its entries. The other sheets keep their dates.';
     };
-    confirmButton(button, 'Tap again to remove it', () => state.showDayBefore && state.slots
-      .some((v, i) => i < FIRST * SLOTS_PER_DAY && v !== 'R'), () => {
-      if (state.showDayBefore) {
-        for (let i = 0; i < FIRST * SLOTS_PER_DAY; i++) {
-          state.slots[i] = 'R';
-          delete state.changes[i];
-        }
-      }
-      state.showDayBefore = !state.showDayBefore;
-      syncDayBeforeToggle();
-      update(true);
-    });
+    const first = () => state.slots.slice(FIRST * SLOTS_PER_DAY, (FIRST + 1) * SLOTS_PER_DAY);
+    confirmButton(button, 'Tap again to delete it', () => first().includes('W')
+      || Object.values(state.pages[FIRST]).some((v) => v), deleteFirstSheet);
     syncDayBeforeToggle();
+  }
+
+  // Adds a sheet for the day before the first sheet. Every entry moves along a page so it keeps
+  // its date, and the first date goes back a day. Entries on the day before become the new
+  // first sheet. The last page has to be free, so there can't already be 28 sheets.
+  function addSheetBefore() {
+    if (extraSheets() >= MAX_EXTRA) return;
+    shiftLater(state);
+    save();
+    location.reload();
+  }
+
+  // Removes the first sheet. Every other entry moves back a page so it keeps its date, and the
+  // first date goes forward a day.
+  function deleteFirstSheet() {
+    if (extraSheets() <= 0) return;
+    const D = SLOTS_PER_DAY;
+    const from = (FIRST + 1) * D;
+    state.slots = new Array(FIRST * D).fill('R').concat(state.slots.slice(from), new Array(D).fill('R'));
+    state.pair = new Array(FIRST * D).fill(0).concat(state.pair.slice(from), new Array(D).fill(0));
+    const pages = [blankPage()].concat(state.pages.slice(FIRST + 1), [blankPage()]);
+    state.pages.splice(0, state.pages.length, ...pages);
+    state.changes = Object.fromEntries(Object.entries(state.changes)
+      .filter(([i]) => Number(i) >= from).map(([i, v]) => [String(Number(i) - D), v]));
+    state.startDate = addDays(state.startDate, 1);
+    state.dateChosen = true;
+    state.extraSheets = extraSheets() - 1;
+    save();
+    location.reload();
   }
 
   // ---- Example ------------------------------------------------------------------------------
@@ -1370,6 +1421,7 @@
       renderSummary();
       renderLimits(ruleset);
       renderPlanner();
+      queueNextRests();
       buildPrintSheets();
       checkOdometerOrder();
       // Checks on boxes added in this render are attached just after it, so count then.
@@ -1553,6 +1605,97 @@
       rows.push(item.overNow
         ? row(`over${first ? ' first' : ''}`, custom ? clock(base) : 'Now', '', action, detail)
         : row(first ? 'first' : '', clock(item.stopAt), whenText(item.stopAt, base), action, detail));
+    });
+    list.replaceChildren(...rows);
+  }
+
+  // ---- The next rest breaks, after the sheets -------------------------------------------------
+
+  // Worked out a moment after the last change, so dragging along a sheet stays quick.
+  let nextRestsTimer = 0;
+  function queueNextRests() {
+    clearTimeout(nextRestsTimer);
+    nextRestsTimer = setTimeout(renderNextRests, 250);
+  }
+
+  function renderNextRests() {
+    const lead = $('#next-rests-lead');
+    const list = $('#next-rests-list');
+    // Counted from the end of the last work on the sheets (the last change from work to rest),
+    // not the end of the last sheet: rest after it isn't counted as rest already taken.
+    const slotsNow = recordSlots();
+    const lastWork = slotsNow.lastIndexOf('W');
+    const from = lastWork >= 0 ? lastWork + 1 : recordEnd();
+    const sinceWork = lastWork >= 0;
+    const lastPage = Math.floor((from - 1) / SLOTS_PER_DAY);
+    const id = optionFor(lastPage);
+    const opts = { prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() };
+    const items = nextRests(recordSlots(), id, from, opts);
+    const dayOf = (i) => formatDate(pageDate(Math.floor(i / SLOTS_PER_DAY)));
+    const after = (i) => {
+      const m = (i - from) * SLOT_MINUTES;
+      if (m <= 0) return sinceWork ? 'when your last work ended' : 'when the sheets end';
+      const d = Math.floor(m / 1440);
+      const h = Math.floor((m % 1440) / 60);
+      const min = m % 60;
+      return `${[d && `${d} day${d === 1 ? '' : 's'}`, h && `${h}h`, min && `${min}m`].filter(Boolean).join(' ')} after ${sinceWork ? 'your last work' : 'the sheets end'}`;
+    };
+    lead.textContent = sinceWork
+      ? `Your last work on the sheets ends at ${fmtTime(from)}. Working out from your entries up to then, under ${RULESETS[id].name}, if you work on without a break from that time:`
+      : `The last sheet ends at ${fmtTime(from)}, with no work on the sheets. Working out under ${RULESETS[id].name}, if you work without a break after them:`;
+    if (!items.length) {
+      list.replaceChildren(el('li', 'plan-item plan-clear', 'This work option sets no rest breaks of 24 hours or longer.'));
+      return;
+    }
+    const rows = items.map((it) => {
+      const d = { ...describeRule(it.rule) };
+      // A rule with both 24-hour rests and night rest breaks gets a row for each: name only the
+      // part the row is about.
+      if (it.rule.restBlocks && it.rule.nightRests) {
+        const { length, count } = it.rule.restBlocks;
+        const n = it.rule.nightRests;
+        d.rest = it.need === 'night'
+          ? `${n.count} night rest breaks${n.consecutive ? ', 2 of them on consecutive nights' : ''}`
+          : `${count === 1 ? '' : `${count} blocks of `}${formatDuration(length).replace(/h$/, ' hours')} continuous stationary rest${/84 hours/.test(it.rule.restText) ? ', one taken after no more than 84 hours work' : ''}`;
+      }
+      const what = it.rule.betweenRests ? `${d.period}: ${d.work.replace(/^Max /, 'max ')}` : d.period;
+      const li = el('li', 'plan-item');
+      const when = el('div', 'plan-when');
+      const text = el('div', 'plan-text');
+      let detail;
+      if (it.latest == null) {
+        li.classList.add('plan-clear-row');
+        when.append(el('strong', 'plan-time', '—'), el('span', 'plan-left', 'not due within 5 weeks'));
+        detail = `${d.rest}. Your entries already meet this for at least five weeks after the sheets.`;
+      } else {
+        const keepOn = it.onRest && it.latest === from;
+        const length = it.rule.betweenRests ? it.rule.betweenRests.rest : it.rule.restBlocks && it.need === 'rest' ? it.rule.restBlocks.length : 0;
+        if (it.late || (it.latest === from && !it.onRest)) li.classList.add('over');
+        else if (keepOn) li.classList.add('first');
+        // A night rest break is 7 hours stationary rest between 10pm and 8am, so the latest
+        // way to fit the next one is resting from 1am to 8am on the first night still possible.
+        const night = it.need === 'night' ? Math.floor((it.latest - H(1) - 1) / SLOTS_PER_DAY) : 0;
+        const shown = it.need === 'night' ? Math.max(from, (night + 1) * SLOTS_PER_DAY + H(1)) : it.latest;
+        when.append(el('strong', 'plan-time', clock(shown)), el('span', 'plan-left', `${dayOf(shown)} · ${after(shown)}`));
+        if (it.need === 'night') {
+          detail = `${d.rest}. The next one has to be by the night of ${formatDate(pageDate(night))} into ${formatDate(pageDate(night + 1))}: at least 7 hours stationary rest between 10pm and 8am, so rest from 1am at the latest.`;
+        } else if (it.late) {
+          detail = sinceWork
+            ? `${d.rest}. Overdue: it was due before your last work ended.`
+            : `${d.rest}. Overdue: the sheets end without it, so rest as soon as they end.`;
+        } else if (keepOn && length && it.restStart + length > from) {
+          detail = `${d.rest}. You're on rest when the sheets end (since ${fmtTime(it.restStart)}): keep it going until at least ${fmtTime(it.restStart + length)}.`;
+        } else if (keepOn) {
+          detail = `${d.rest}. You're on rest when the sheets end (since ${fmtTime(it.restStart)}): keep resting until it's met.`;
+        } else if (it.need === 'blocks') {
+          detail = `${d.rest}. Start the next one by ${fmtTime(it.latest)}; this leaves no room to put the others off, so take them soon after.`;
+        } else {
+          detail = `${d.rest}. Start it by ${fmtTime(it.latest)} at the latest.`;
+        }
+      }
+      text.append(el('strong', null, what), el('span', null, detail));
+      li.append(when, text);
+      return li;
     });
     list.replaceChildren(...rows);
   }
@@ -1993,28 +2136,7 @@
   }
 
   // How many sheets go with the totals: 1, 2 or 3. The days before change to suit.
-  function buildPriorChoice() {
-    const group = $('#prior-sheets');
-    group.replaceChildren(...[1, 2, 3].map((k) => {
-      const b = el('button', 'prior-choice');
-      b.type = 'button';
-      b.dataset.sheets = String(k);
-      b.textContent = ['1 sheet', '2 sheets', '3 sheets'][k - 1];
-      b.addEventListener('click', () => {
-        state.priorSheets = k;
-        state.priorChosen = true;
-        update(true);
-      });
-      return b;
-    }));
-  }
-
   function syncPriorChoice() {
-    document.querySelectorAll('.prior-choice').forEach((b) => {
-      const on = Number(b.dataset.sheets) === priorSheets();
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
     const k = priorSheets();
     $('#prior-sheets-help').textContent = `The dates below plus ${sheetsText()} make up each period, ending with ${priorEndName()} (${formatDate(pageDate(firstCounted() + k - 1))}).`;
   }
@@ -2129,7 +2251,6 @@
 
   buildControls();
   buildImportExport();
-  buildPriorChoice();
   buildPlanControls();
   buildDetail();
   for (let p = 0; p < PAGES; p++) buildSheet(p);

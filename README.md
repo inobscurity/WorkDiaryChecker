@@ -4,6 +4,12 @@ A compliance checker for heavy vehicle drivers' work diaries. It is laid out lik
 sheets from the National Driver Work Diary, starting from the date you choose (today by default). Drag along the WORK row
 to mark work in 15-minute blocks and along the REST row to change it back to rest. Any breach of
 the fatigue rules shows in red with its risk category.
+Start with the main three sheets and use **Number of sheets** to add more after them, or **Add a
+sheet before** to add one for the day before the first sheet (the entries keep their dates), up to
+28 (four weeks); every sheet in use is checked and printed.
+**Your next rest breaks**, below the sheets, gives the latest each next rest break can start
+under the rules of 24 hours and longer (including the 7, 14 and 28 day rules), worked out from
+the entries on the sheets, counting from the end of the last work on them.
 
 **Use it:** <https://inobscurity.github.io/WorkDiaryChecker/>
 
@@ -14,15 +20,15 @@ day and time to plan a shift ahead, and **Time now** to go back to the current t
 a list) to see which rule was broken, the exact period it covers shaded on the sheets, and its
 risk category.
 
-**Work before these sheets** takes optional totals for the days before the first sheet (5 days
-for the 7-day limit, 12 for 14 days, 26 for 28 days, with the dates shown), plus long/night work
-for BFM's 36-hour limit. With the first two sheets, ending with the middle sheet, they check the
+**Work before these sheets** takes optional totals for the days before the first sheet (6 days
+for the 7-day limit, 13 for 14 days, 27 for 28 days, with the dates shown), plus long/night work
+for BFM's 36-hour limit. With the first sheet, they check the
 longer work limits, and Your next limits takes them into account.
 
 **Rest before these sheets** asks when your last 24-hour rest ended, and how many night rest
 breaks and 24-hour rests you took in the days before, so the 7, 14 and 28-day rest rules can be
-checked too. **Show the day before** adds an optional sheet for the day before the first one, for
-when work ran overnight into it: every rule is then checked across that midnight.
+checked too. If work ran overnight into the first sheet, use **Add a sheet before** so every rule
+is checked across that midnight; **Delete the first sheet** takes a sheet off the start again.
 
 Each sheet has a **TWO-UP** line for two-up driving, the time zone and driver hours option tick
 boxes, the time of the daily check and the two-up driver's identification, as on a diary daily
@@ -50,9 +56,15 @@ Regulation, current as at 1 August 2026 (Schedules 1 and 2). BFM hours come from
 "Work and rest hours" page for operators whose BFM accreditation is still in force. AFM hours and
 Alternative Compliance Hours (ACH) are set on each operator's certificate and are not checked.
 
+Under BFM, the escalated risk thresholds in Schedule 2, Table 2 are checked: more than 15½ hours
+work in 24 hours, less than 7 continuous hours rest in 24 hours (solo), more than 154 hours work in
+14 days, more than 288 hours work in 28 days, and a 14-day rest breach without 30 continuous hours
+rest covering midnight to 6am on two days in a row.
+
 Time is counted as on the NHVR "Counting time" page: periods under 24 hours from the end of any
 rest break; longer periods from the end of the major rest break that period requires (7 hours for
-24 hours, 24 hours for 7 days, a night rest break for 14 days, and so on), or from the end of any
+24 hours, 24 hours for 7 days, a night rest break for 14 days, 24 hours for BFM solo 14 days,
+and so on — the longest major rest break the period requires, HVNL s 247), or from the end of any
 rest break if it hasn't been taken. A later major rest break inside a 24-hour period does not
 reset it, so the tests include the NHVR's worked example (12 hours by 7:45pm means no work until
 6:00am).
@@ -77,4 +89,5 @@ installed copies pick up the new version.
 ```sh
 node test/rules.test.js   # worked examples, including the NHVR's
 node test/grid.test.js    # every limit at exactly the limit and 15 minutes past it
+node test/escalated.test.js  # BFM escalated risk thresholds
 ```
