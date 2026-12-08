@@ -20,15 +20,15 @@ day and time to plan a shift ahead, and **Time now** to go back to the current t
 a list) to see which rule was broken, the exact period it covers shaded on the sheets, and its
 risk category.
 
-**Work before these sheets** takes optional totals for the days before the first sheet (5 days
-for the 7-day limit, 12 for 14 days, 26 for 28 days, with the dates shown), plus long/night work
-for BFM's 36-hour limit. With the first two sheets, ending with the middle sheet, they check the
+**Work before these sheets** takes optional totals for the days before the first sheet (6 days
+for the 7-day limit, 13 for 14 days, 27 for 28 days, with the dates shown), plus long/night work
+for BFM's 36-hour limit. With the first sheet, they check the
 longer work limits, and Your next limits takes them into account.
 
 **Rest before these sheets** asks when your last 24-hour rest ended, and how many night rest
 breaks and 24-hour rests you took in the days before, so the 7, 14 and 28-day rest rules can be
-checked too. **Show the day before** adds an optional sheet for the day before the first one, for
-when work ran overnight into it: every rule is then checked across that midnight.
+checked too. If work ran overnight into the first sheet, use **Add a sheet before** so every rule
+is checked across that midnight; **Delete the first sheet** takes a sheet off the start again.
 
 Each sheet has a **TWO-UP** line for two-up driving, the time zone and driver hours option tick
 boxes, the time of the daily check and the two-up driver's identification, as on a diary daily

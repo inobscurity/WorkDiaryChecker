@@ -37,7 +37,7 @@
   // on the page (the driver's choice, 1 by default) they make up the 7, 14 or 28 days. The day
   // before counts as the first sheet when it is shown.
   function priorSheets() {
-    return [1, 2, 3].includes(state.priorSheets) ? state.priorSheets : 1;
+    return 1;
   }
 
   // The page of the first sheet counted: the day before when shown, otherwise the first sheet.
@@ -276,11 +276,33 @@
       if (!state.dateChosen) state.startDate = firstDateISO();
       // The default is now 1 sheet (ending today, on the first sheet). Saves that never picked
       // a number held the old default of 2.
-      if (!state.priorChosen) state.priorSheets = 1;
+      state.priorSheets = 1;
+      // The day before is no longer shown on its own. A save that showed it gets it as a first
+      // sheet, keeping its entries and dates, while there's room for another sheet.
+      if (state.showDayBefore) {
+        if (state.extraSheets < MAX_EXTRA && state.slots.slice(0, FIRST * SLOTS_PER_DAY).includes('W')) shiftLater(state);
+        state.showDayBefore = false;
+      }
       return state;
     } catch (e) {
       return null;
     }
+  }
+
+  // Moves every entry along a page, so it keeps its date, and adds a sheet at the start. What was
+  // on the day before (page 0) becomes the new first sheet.
+  function shiftLater(st) {
+    const D = SLOTS_PER_DAY;
+    st.slots = new Array(D).fill('R').concat(st.slots.slice(0, N - D));
+    st.pair = new Array(D).fill(0).concat(st.pair.slice(0, N - D));
+    const pages = [blankPage()].concat(st.pages.slice(0, PAGES - 1));
+    st.pages.splice(0, st.pages.length, ...pages);
+    st.changes = Object.fromEntries(Object.entries(st.changes || {})
+      .map(([i, v]) => [Number(i) + D, v]).filter(([i]) => i < N).map(([i, v]) => [String(i), v]));
+    st.startDate = addDays(st.startDate, -1);
+    st.dateChosen = true;
+    st.showDayBefore = false;
+    st.extraSheets = Math.min(MAX_EXTRA, (st.extraSheets || 0) + 1);
   }
 
   // ---- Export and import --------------------------------------------------------------------
@@ -1240,26 +1262,18 @@
     add.addEventListener('click', addSheetBefore);
     bar.append(add, button, note);
     $('#sheets').prepend(bar);
+    button.textContent = 'Delete the first sheet';
     syncDayBeforeToggle = () => {
       add.disabled = extraSheets() >= MAX_EXTRA;
       add.title = add.disabled ? `${MAIN_SHEETS + MAX_EXTRA} sheets is the most` : 'Adds a sheet for the day before the first sheet';
-      button.textContent = state.showDayBefore ? 'Remove the day before' : 'Show the day before';
-      note.textContent = state.showDayBefore
-        ? 'It counts as the first of the "Sheets to include" in Work before these sheets.'
-        : 'Only needed if you worked late on the day before the first sheet. Without it, that day counts as rest.';
+      button.hidden = extraSheets() <= 0;
+      note.textContent = button.hidden
+        ? 'Add a sheet before if you worked on the day before the first sheet. Without it, time before the first sheet counts as rest.'
+        : 'Deleting the first sheet removes its entries. The other sheets keep their dates.';
     };
-    confirmButton(button, 'Tap again to remove it', () => state.showDayBefore && state.slots
-      .some((v, i) => i < FIRST * SLOTS_PER_DAY && v !== 'R'), () => {
-      if (state.showDayBefore) {
-        for (let i = 0; i < FIRST * SLOTS_PER_DAY; i++) {
-          state.slots[i] = 'R';
-          delete state.changes[i];
-        }
-      }
-      state.showDayBefore = !state.showDayBefore;
-      syncDayBeforeToggle();
-      update(true);
-    });
+    const first = () => state.slots.slice(FIRST * SLOTS_PER_DAY, (FIRST + 1) * SLOTS_PER_DAY);
+    confirmButton(button, 'Tap again to delete it', () => first().includes('W')
+      || Object.values(state.pages[FIRST]).some((v) => v), deleteFirstSheet);
     syncDayBeforeToggle();
   }
 
@@ -1268,17 +1282,26 @@
   // first sheet. The last page has to be free, so there can't already be 28 sheets.
   function addSheetBefore() {
     if (extraSheets() >= MAX_EXTRA) return;
+    shiftLater(state);
+    save();
+    location.reload();
+  }
+
+  // Removes the first sheet. Every other entry moves back a page so it keeps its date, and the
+  // first date goes forward a day.
+  function deleteFirstSheet() {
+    if (extraSheets() <= 0) return;
     const D = SLOTS_PER_DAY;
-    state.slots = new Array(D).fill('R').concat(state.slots.slice(0, N - D));
-    state.pair = new Array(D).fill(0).concat(state.pair.slice(0, N - D));
-    const pages = [blankPage()].concat(state.pages.slice(0, PAGES - 1));
+    const from = (FIRST + 1) * D;
+    state.slots = new Array(FIRST * D).fill('R').concat(state.slots.slice(from), new Array(D).fill('R'));
+    state.pair = new Array(FIRST * D).fill(0).concat(state.pair.slice(from), new Array(D).fill(0));
+    const pages = [blankPage()].concat(state.pages.slice(FIRST + 1), [blankPage()]);
     state.pages.splice(0, state.pages.length, ...pages);
     state.changes = Object.fromEntries(Object.entries(state.changes)
-      .map(([i, v]) => [Number(i) + D, v]).filter(([i]) => i < N).map(([i, v]) => [String(i), v]));
-    state.startDate = addDays(state.startDate, -1);
+      .filter(([i]) => Number(i) >= from).map(([i, v]) => [String(Number(i) - D), v]));
+    state.startDate = addDays(state.startDate, 1);
     state.dateChosen = true;
-    state.showDayBefore = false;
-    state.extraSheets = extraSheets() + 1;
+    state.extraSheets = extraSheets() - 1;
     save();
     location.reload();
   }
@@ -2114,28 +2137,7 @@
   }
 
   // How many sheets go with the totals: 1, 2 or 3. The days before change to suit.
-  function buildPriorChoice() {
-    const group = $('#prior-sheets');
-    group.replaceChildren(...[1, 2, 3].map((k) => {
-      const b = el('button', 'prior-choice');
-      b.type = 'button';
-      b.dataset.sheets = String(k);
-      b.textContent = ['1 sheet', '2 sheets', '3 sheets'][k - 1];
-      b.addEventListener('click', () => {
-        state.priorSheets = k;
-        state.priorChosen = true;
-        update(true);
-      });
-      return b;
-    }));
-  }
-
   function syncPriorChoice() {
-    document.querySelectorAll('.prior-choice').forEach((b) => {
-      const on = Number(b.dataset.sheets) === priorSheets();
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
     const k = priorSheets();
     $('#prior-sheets-help').textContent = `The dates below plus ${sheetsText()} make up each period, ending with ${priorEndName()} (${formatDate(pageDate(firstCounted() + k - 1))}).`;
   }
@@ -2250,7 +2252,6 @@
 
   buildControls();
   buildImportExport();
-  buildPriorChoice();
   buildPlanControls();
   buildDetail();
   for (let p = 0; p < PAGES; p++) buildSheet(p);
