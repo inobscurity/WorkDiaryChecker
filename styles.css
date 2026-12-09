@@ -138,6 +138,26 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .fold[open] > summary { margin-bottom: 6px; }
 .how-to { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
 .how-to .hint { margin: 0; }
+.ach { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
+.ach-lead { margin: 0 0 8px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
+.ach-table { display: grid; gap: 0; margin: 10px 0; border-top: 1px solid var(--row-line); }
+.ach-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--row-line); }
+.ach-period { font-weight: 700; }
+.ach-limits { line-height: 2.3; }
+.ach-input {
+  width: 4.5rem; padding: 4px 6px; min-height: 34px; border: 1px solid var(--field-edge); border-radius: 6px;
+  background: var(--surface); font-variant-numeric: tabular-nums; text-align: right;
+}
+.ach-check { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; white-space: nowrap; }
+.ach-check input { width: 18px; height: 18px; accent-color: var(--diary); }
+.ach-warning { margin: 0 0 10px; }
+.ach-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.ach-buttons button {
+  padding: 8px 14px; min-height: 38px; border-radius: 6px; border: 1px solid var(--diary);
+  background: var(--surface); color: var(--diary); font-weight: 600; cursor: pointer;
+}
+#ach-use { background: var(--diary); color: #fff; }
+@media (max-width: 600px) { .ach-row { grid-template-columns: 1fr; } }
 .earlier-lead { margin: 4px 0 10px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
 .earlier-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
 .earlier-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -482,7 +502,7 @@ body.detail-open { padding-bottom: 260px; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { background: #fff; color: #000; }
   /* The breach summary prints first, then one diary-style page per sheet. */
-  .app-header, .controls, .theme-toggle, .hint, .how-to, .buttons, .limits, .planner, .breach-detail, .earlier,
+  .app-header, .controls, .theme-toggle, .hint, .how-to, .ach, .buttons, .limits, .planner, .breach-detail, .earlier,
   #sheets, .footer, .summary { display: none !important; }
   .wrap { max-width: none; padding: 0; }
   .summary { break-inside: avoid; }

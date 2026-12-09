@@ -153,7 +153,8 @@
       <p id="caution-alternative" class="caution" hidden>
         BFM accreditation granted before 1 August 2026 stays in force until it expires, is cancelled,
         or the operator moves to Heavy Vehicle Accreditation. New operators use Alternative Compliance
-        Hours (ACH), which are set on each operator's certificate and are not checked here. Risk
+        Hours (ACH), which are set on each operator's certificate: enter them under "Your accreditation
+        hours (ACH)" at the bottom of the page to check them. Risk
         categories follow Schedule 2 of the regulation, including escalated risk for more than 15½
         hours work in 24 hours, more than 154 hours in 14 days or 288 hours in 28 days, and 14-day rest
         breaches without 30 continuous hours rest covering midnight to 6am on two days in a row.
@@ -222,6 +223,25 @@
           your work and rest before it. If in doubt, check with your operator or the NHVR before
           switching often.</li>
       </ul>
+    </details>
+
+    <details class="fold ach">
+      <summary><h2>Your accreditation hours (ACH)</h2></summary>
+      <p class="ach-lead">Since 1 August 2026, new fatigue accreditations use <b>Alternative Compliance
+        Hours</b> (ACH). The work and rest limits are in the table of hours on the operator's
+        ACA-Fatigue certificate. Enter them here, then choose <b>ACH — your accreditation hours</b>
+        as the work option at the top, or on any sheet.</p>
+      <p class="ach-lead">The boxes start with BFM's hours, because the NHVR's templated tables of hours
+        are based on BFM. Enter hours in quarter hours (.25, .5 or .75). Leave a box empty for no
+        limit. This table is for solo drivers. The escalated risk thresholds set by the regulation
+        always apply: more than 15½ hours work or less than 7 continuous hours stationary rest in 24
+        hours, more than 154 hours in 14 days, and more than 288 hours in 28 days.</p>
+      <div id="ach-table" class="ach-table"></div>
+      <p id="ach-warning" class="caution ach-warning" hidden></p>
+      <div class="ach-buttons">
+        <button type="button" id="ach-use">Check the sheets under ACH</button>
+        <button type="button" id="ach-reset">Reset to the starting hours</button>
+      </div>
     </details>
 
     <footer class="footer">
