@@ -1024,9 +1024,11 @@
       // with rest on both sides: straight after or before work, it is next to the rest, not in it.
       let s0 = a;
       while (s0 > 0 && slots[s0 - 1] !== 'W') s0--;
+      // Only rest recorded so far counts (a live diary has nothing after now): a rest still going
+      // isn't a 24-hour rest until 24 hours have passed.
       let e0 = b;
-      while (e0 < end && slots[e0] !== 'W') e0++;
-      const open = e0 >= end;
+      while (e0 < end && slots[e0] === 'R') e0++;
+      const open = e0 >= end || slots[e0] == null;
       const in24 = a > s0 && b < e0 && e0 - s0 >= H(24);
       if (rs.alternative && !in24) { result(false, 'rest24'); continue; }
       if (in24 && a - s0 < H(1)) { result(false, 'firsthour'); continue; }
