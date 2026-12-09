@@ -18,6 +18,9 @@
     w7ln: 36, w7w: '',
     d14w: 144, d14r24: 2, d14n: 4, d14c: true,
     b84: 84,
+    // Whether the table is ACH (accreditation from 1 August 2026) or AFM (an accreditation granted
+    // before then, which stays in force until it expires: 2025 Amendment Act, s 761).
+    kind: 'ach',
   };
   // Allowed range for each box, in hours (or a count). Blank means no limit for that row.
   const ACH_LIMITS = {
@@ -42,6 +45,7 @@
       if (Number.isFinite(n) && n >= lo && n <= hi && (count ? Number.isInteger(n) : Number.isInteger(n * 4))) out[key] = n;
     }
     out.d14c = raw.d14c !== false;
+    out.kind = raw.kind === 'afm' ? 'afm' : 'ach';
     return out;
   }
 
@@ -108,7 +112,18 @@
     alternative: true,
     rules: achRules(ACH_DEFAULTS),
   };
-  const setAch = (a) => { RULESETS[ACH_ID].rules = achRules(a); };
+  const achName = (a) => (a.kind === 'afm' ? 'AFM — your accreditation hours' : 'ACH — your accreditation hours');
+  function setAch(a) {
+    const rs = RULESETS[ACH_ID];
+    rs.rules = achRules(a);
+    rs.option = a.kind === 'afm' ? 'afm' : 'ach';
+    rs.name = achName(a);
+    rs.source = a.kind === 'afm'
+      ? 'the AFM hours on your accreditation certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2'
+      : 'the table of hours on your ACA-Fatigue certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2';
+    // The work option lists show the name.
+    document.querySelectorAll(`option[value="${ACH_ID}"]`).forEach((o) => { o.textContent = rs.name; });
+  }
 
   // Up to 29 days are kept: an optional "day before" sheet (page 0), the three main daily
   // sheets (pages 1 to 3), and up to 25 extra sheets for the days after (pages 4 to 28), so up
@@ -2446,7 +2461,20 @@
     const consecutiveBox = el('input');
     consecutiveBox.type = 'checkbox';
     consecutive.append(consecutiveBox, document.createTextNode(' 2 of them on consecutive days'));
+    const kindGroup = el('span', 'ach-kind');
+    const kindBoxes = {};
+    for (const [value, text] of [['ach', 'ACH (accreditation from 1 August 2026)'], ['afm', 'AFM (accreditation granted before then)']]) {
+      const l = el('label', 'ach-check');
+      const r = el('input');
+      r.type = 'radio';
+      r.name = 'ach-kind';
+      r.value = value;
+      kindBoxes[value] = r;
+      l.append(r, document.createTextNode(` ${text}`));
+      kindGroup.append(l);
+    }
     box.replaceChildren(
+      row('These hours are', kindGroup),
       row('Short periods',
         'In any ', num('s1p', 'First short period, hours'), ' hours, max ', num('s1w', 'First short period, maximum work hours'), ' hours work', el('br'),
         'In any ', num('s2p', 'Second short period, hours'), ' hours, max ', num('s2w', 'Second short period, maximum work hours'), ' hours work', el('br'),
@@ -2463,6 +2491,7 @@
         if (document.activeElement !== input) input.value = state.ach[key] === '' ? '' : String(state.ach[key]);
       }
       consecutiveBox.checked = state.ach.d14c;
+      kindBoxes[state.ach.kind].checked = true;
       const outside = [];
       if (state.ach.d1w !== '' && state.ach.d1w > 15.5) outside.push('more than 15½ hours work in 24 hours');
       if (state.ach.d1r === '' || state.ach.d1r < 7) outside.push('less than 7 continuous hours stationary rest in 24 hours');
@@ -2488,6 +2517,13 @@
         input.title = ok ? '' : 'Enter hours in quarter hours (.25, .5 or .75), or leave it empty for no limit';
         if (!ok) return;
         state.ach = cleaned;
+        apply();
+      });
+    }
+    for (const r of Object.values(kindBoxes)) {
+      r.addEventListener('change', () => {
+        if (!r.checked) return;
+        state.ach = { ...state.ach, kind: r.value };
         apply();
       });
     }
