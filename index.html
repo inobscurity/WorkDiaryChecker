@@ -17,10 +17,12 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <header class="app-header">
     <div class="wrap">
+      <button type="button" id="theme-toggle" class="theme-toggle" hidden>Dark mode</button>
       <h1>Work Diary Compliance Checker</h1>
       <p>Mark work and rest on the three daily sheets below, in 15-minute blocks, the way you would in a
         National Driver Work Diary. Breaches of the selected work option show in red.</p>
@@ -59,7 +61,7 @@
       </div>
       <label class="print-option">
         <input type="checkbox" id="print-breaches" checked>
-        Print the red BREACH line under the graph
+        Print breaches in red
       </label>
       <p id="io-status" class="io-status" role="status" hidden></p>
     </section>
