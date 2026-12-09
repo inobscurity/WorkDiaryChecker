@@ -47,11 +47,16 @@ jobs:
       - name: Collect the app files
         run: |
           files="index.html styles.css rules.js app.js sw.js manifest.webmanifest icons"
+          # Files that one branch may have before the other (e.g. new in the test version first).
+          optional="theme.js"
+          copy() {
+            (cd "$1" && cp -r $files "$2" && for f in $optional; do if [ -e "$f" ]; then cp -r "$f" "$2"; fi; done)
+          }
           mkdir _site
-          (cd live && cp -r $files ../_site/)
+          copy live ../_site/
           if [ -d experiments ]; then
             mkdir _site/test
-            (cd experiments && cp -r $files ../_site/test/)
+            copy experiments ../_site/test/
           fi
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
