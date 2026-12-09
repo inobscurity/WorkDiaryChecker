@@ -94,6 +94,7 @@
     'standard-solo': {
       name: 'Standard Hours — solo driver',
       option: 'standard',
+      personalUse: true,
       source: 'Heavy Vehicle (Fatigue Management) National Regulation, Schedule 1, Table 1',
       rules: [
         ...SHORT_PERIODS('std', 'Sch 1 Table 1'),
@@ -137,6 +138,7 @@
     'bfm-solo': {
       name: 'BFM — solo driver',
       option: 'bfm',
+      personalUse: true,
       source: 'NHVR work and rest hours (BFM solo drivers). Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2',
       alternative: true,
       rules: [
@@ -975,8 +977,91 @@
     return out.sort((a, b) => (a.latest ?? Infinity) - (b.latest ?? Infinity));
   }
 
+  // ---- Personal use -------------------------------------------------------------------------
+  //
+  // National Heavy Vehicle Work and Rest Hours Exemption (Personal Use) Notice 2026 (No.1), from
+  // 1 August 2026. A solo driver under Standard Hours (Schedule 1, Table 1), BFM or AFM (rulesets
+  // marked `personalUse`) may use the vehicle for a private, non-commercial activity for up to 1
+  // hour, in one continuous period, without it counting toward maximum work time (ss 7, 8, 10, 11).
+  // Rest requirements are not exempted (s 8 note). Under BFM and AFM it must be during 24
+  // continuous hours of stationary rest (s 11(4)); never in the first hour or last 3 hours of a
+  // 24-hour stationary rest (ss 10(5), 11(5)); not in consecutive 24-hour periods (s 12, taken here
+  // as less than 48 hours after the last accepted use started); and it must be recorded with
+  // "Personal Use", the place, the start and end times and the end odometer (s 13). The vehicle
+  // must not be loaded or towing (s 14), which isn't in the record.
+  //
+  // `blocks`: [{ from, to, rulesetId, recorded }] in slots, in time order, marked as work in
+  // `slots`. Returns the work slots left out of the work limits (`exempt`), those inside a 24-hour
+  // rest (`inRest`, which don't break that rest), and a result for each block: { ok, reason }.
+  const PERSONAL_REASONS = {
+    order: 'the end time has to be after the start time.',
+    option: 'the exemption covers solo drivers under Standard Hours (Table 1), BFM or AFM only (Personal Use Notice ss 7, 10 and 11).',
+    length: 'it can be up to 1 hour, in one continuous period (Personal Use Notice ss 10 and 11).',
+    nowork: 'no work is recorded in that time.',
+    rest24: 'under BFM and AFM it has to be during 24 continuous hours of stationary rest (Personal Use Notice s 11(4)).',
+    firsthour: "it can't be in the first hour of a 24-hour stationary rest break (Personal Use Notice ss 10(5) and 11(5)).",
+    last3: "it can't be in the last 3 hours of a 24-hour stationary rest break (Personal Use Notice ss 10(5) and 11(5)).",
+    consecutive: "it can't be used in consecutive 24-hour periods (Personal Use Notice s 12). Taken as less than 48 hours after the last personal use started.",
+    record: 'it has to be recorded with "Personal Use", the place, the start and end times, and the odometer at the end (Personal Use Notice s 13).',
+  };
+
+  function personalUse(slots, blocks = []) {
+    const out = { exempt: new Set(), inRest: new Set(), results: [] };
+    const end = slots.length;
+    let previous = null;
+    for (const block of blocks) {
+      const a = Math.max(0, block.from);
+      const b = Math.min(end, block.to);
+      const rs = RULESETS[block.rulesetId];
+      const result = (ok, reason, inRest = false) => { out.results.push({ block, ok, reason, inRest }); };
+      if (b <= a) { result(false, 'order'); continue; }
+      if (!rs || !rs.personalUse) { result(false, 'option'); continue; }
+      if (b - a > H(1)) { result(false, 'length'); continue; }
+      const work = [];
+      for (let i = a; i < b; i++) if (slots[i] === 'W') work.push(i);
+      if (!work.length) { result(false, 'nowork'); continue; }
+      // The rest around it, with the personal use counted as rest. It is inside a rest break only
+      // with rest on both sides: straight after or before work, it is next to the rest, not in it.
+      let s0 = a;
+      while (s0 > 0 && slots[s0 - 1] !== 'W') s0--;
+      let e0 = b;
+      while (e0 < end && slots[e0] !== 'W') e0++;
+      const open = e0 >= end;
+      const in24 = a > s0 && b < e0 && e0 - s0 >= H(24);
+      if (rs.alternative && !in24) { result(false, 'rest24'); continue; }
+      if (in24 && a - s0 < H(1)) { result(false, 'firsthour'); continue; }
+      if (in24 && !open && e0 - b < H(3)) { result(false, 'last3'); continue; }
+      if (previous != null && a - previous < H(48)) { result(false, 'consecutive'); continue; }
+      if (!block.recorded) { result(false, 'record'); continue; }
+      for (const i of work) {
+        out.exempt.add(i);
+        if (in24) out.inRest.add(i);
+      }
+      previous = a;
+      result(true, null, in24);
+    }
+    return out;
+  }
+
+  // check() with personal use left out of the work limits. Work limits are checked with the
+  // accepted personal use as rest; rest limits too where it is inside a 24-hour rest, and
+  // elsewhere with it as work. Returns { result, personal }.
+  function checkPersonal(slots, rulesetId, opts = {}, blocks = []) {
+    const personal = personalUse(slots, blocks);
+    if (!personal.exempt.size) return { result: check(slots, rulesetId, opts), personal };
+    const asRest = slots.map((v, i) => (personal.exempt.has(i) ? 'R' : v));
+    const result = check(asRest, rulesetId, opts);
+    if (personal.inRest.size < personal.exempt.size) {
+      const restKinds = new Set(['rest', 'night']);
+      const forRest = check(slots.map((v, i) => (personal.inRest.has(i) ? 'R' : v)), rulesetId, opts);
+      result.breaches = [...result.breaches.filter((b) => !restKinds.has(b.kind)), ...forRest.breaches.filter((b) => restKinds.has(b.kind))]
+        .sort((x, y) => x.start - y.start);
+    }
+    return { result, personal, slots: asRest };
+  }
+
   return {
-    SLOT_MINUTES, SLOTS_PER_DAY, RULESETS, H,
+    SLOT_MINUTES, SLOTS_PER_DAY, RULESETS, H, PERSONAL_REASONS, personalUse, checkPersonal,
     check, plan, earliestStart, nextRests, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
   };
 });
