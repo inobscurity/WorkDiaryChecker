@@ -3,6 +3,113 @@
 
   const { RULESETS, SLOTS_PER_DAY, SLOT_MINUTES, H, check, plan, earliestStart, nextRests, priorKey, describeRule, formatDuration, formatPeriod } = window.EWD;
 
+  // ---- Alternative Compliance Hours (ACH) ---------------------------------------------------
+  //
+  // From 1 August 2026 new accreditations use Alternative Compliance Hours: the work and rest
+  // limits are on each operator's ACA-Fatigue certificate (its "table of hours"). The driver types
+  // them into the table under "Your accreditation hours" and picks "ACH — your accreditation
+  // hours". The boxes start with BFM's hours, as the NHVR's templated tables are based on BFM.
+  // Risk categories, including the escalated thresholds, come from Schedule 2 of the regulation,
+  // as they do for BFM. Kept here rather than in rules.js, which is shared with Mercury.
+  const ACH_ID = 'ach-solo';
+  const ACH_DEFAULTS = {
+    s1p: 6.25, s1w: 6, s2p: 9, s2w: 8.5, s3p: 12, s3w: 11,
+    d1w: 14, d1r: 7,
+    w7ln: 36, w7w: '',
+    d14w: 144, d14r24: 2, d14n: 4, d14c: true,
+    b84: 84,
+  };
+  // Allowed range for each box, in hours (or a count). Blank means no limit for that row.
+  const ACH_LIMITS = {
+    s1p: [0.25, 24], s1w: [0.25, 24], s2p: [0.25, 24], s2w: [0.25, 24], s3p: [0.25, 24], s3w: [0.25, 24],
+    d1w: [0.25, 24], d1r: [0.25, 24], w7ln: [0, 168], w7w: [0.25, 168],
+    d14w: [0.25, 336], d14r24: [0, 4], d14n: [0, 14], b84: [0.25, 336],
+  };
+  const ACH_RISK_DAY = [H(0.75), H(1.25), H(1.5)];
+  const ACH_RISK_WEEKS = [H(1.5), H(2.5), H(3)];
+  const DAY_SLOTS = (n) => n * SLOTS_PER_DAY;
+
+  // Cleans a saved or imported table: numbers in range, on quarter hours (whole numbers for
+  // counts), or blank. Anything else falls back to the starting value.
+  function cleanAch(raw) {
+    const out = { ...ACH_DEFAULTS };
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [key, [lo, hi]] of Object.entries(ACH_LIMITS)) {
+      const v = raw[key];
+      if (v === '' || v === null) { out[key] = ''; continue; }
+      const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(v.trim()) ? Number(v) : NaN;
+      const count = key === 'd14r24' || key === 'd14n';
+      if (Number.isFinite(n) && n >= lo && n <= hi && (count ? Number.isInteger(n) : Number.isInteger(n * 4))) out[key] = n;
+    }
+    out.d14c = raw.d14c !== false;
+    return out;
+  }
+
+  function achRules(a) {
+    const rules = [];
+    const minutesText = (m) => (m === 15 ? '15 continuous minutes rest' : `${m} minutes rest in blocks of 15 continuous minutes`);
+    for (const [p, w, n] of [['s1p', 's1w', 1], ['s2p', 's2w', 2], ['s3p', 's3w', 3]]) {
+      if (a[p] === '' || a[w] === '' || a[w] >= a[p]) continue;
+      rules.push({ id: `ach-short${n}`, period: H(a[p]), relevantRest: 1, maxWork: H(a[w]), workRisk: ACH_RISK_DAY,
+        restText: minutesText(Math.round((a[p] - a[w]) * 60)) });
+    }
+    if (a.d1w !== '' || a.d1r !== '') {
+      const r = { id: 'ach-24h', period: H(24), relevantRest: a.d1r !== '' ? H(a.d1r) : 1, workRisk: ACH_RISK_DAY,
+        escalated: { maxWork: H(15.5), restLength: H(7) }, restText: 'No limit has been set' };
+      if (a.d1w !== '') r.maxWork = H(a.d1w);
+      if (a.d1r !== '') {
+        r.restBlocks = { length: H(a.d1r), count: 1 };
+        r.restText = `${a.d1r} continuous hours stationary rest`;
+      }
+      rules.push(r);
+    }
+    if (a.w7ln !== '' || a.w7w !== '') {
+      const r = { id: 'ach-7d', period: DAY_SLOTS(7), relevantRest: H(24), workRisk: ACH_RISK_WEEKS, restText: 'No limit has been set' };
+      const parts = [];
+      if (a.w7w !== '') { r.maxWork = H(a.w7w); parts.push(`Max ${a.w7w} hours work`); }
+      if (a.w7ln !== '') { r.maxLongNight = H(a.w7ln); parts.push(`Max ${a.w7ln} hours long/night work`); }
+      r.workText = parts.join(', ');
+      rules.push(r);
+    }
+    {
+      const r = { id: 'ach-14d', period: DAY_SLOTS(14), relevantRest: H(24), workRisk: ACH_RISK_WEEKS,
+        escalated: { maxWork: H(154), nightRest30: true } };
+      const rest = [];
+      if (a.d14w !== '') r.maxWork = H(a.d14w);
+      if (a.d14r24) {
+        r.restBlocks = { length: H(24), count: a.d14r24 };
+        rest.push(a.d14r24 === 1 ? '24 continuous hours stationary rest' : `${a.d14r24} blocks of 24 continuous hours stationary rest`);
+      }
+      if (a.d14n) {
+        const consecutive = a.d14c && a.d14n >= 2;
+        r.nightRests = { count: a.d14n, consecutive };
+        rest.push(`${a.d14n} night rest break${a.d14n === 1 ? '' : 's'}${consecutive ? ', 2 of them on consecutive days' : ''}`);
+      }
+      if (!rest.length) r.relevantRest = H(24);
+      r.restText = rest.length ? rest.join(', and ') : 'No limit has been set';
+      if (r.maxWork == null) r.workText = 'Max 154 hours work (escalated risk threshold)';
+      if (r.maxWork == null) r.maxWork = H(154);
+      rules.push(r);
+    }
+    if (a.b84 !== '') {
+      rules.push({ id: 'ach-between', label: 'Between 24-hour rest breaks', period: DAY_SLOTS(7), betweenRests: { rest: H(24), maxWork: H(a.b84) },
+        workRisk: ACH_RISK_WEEKS, workText: `Max ${a.b84} hours work`, restText: '24 continuous hours stationary rest' });
+    }
+    rules.push({ id: 'ach-28d', period: DAY_SLOTS(28), relevantRest: H(24), maxWork: H(288), escalated: { maxWork: H(288) },
+      workText: 'Max 288 hours work (escalated risk threshold)', restText: 'No limit has been set',
+      riskNote: 'Any work over 288 hours is an escalated risk breach: up to 30m over is substantial, up to 1h over is severe, more is critical.' });
+    return rules;
+  }
+
+  RULESETS[ACH_ID] = {
+    name: 'ACH — your accreditation hours',
+    option: 'ach',
+    source: 'the table of hours on your ACA-Fatigue certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2',
+    alternative: true,
+    rules: achRules(ACH_DEFAULTS),
+  };
+  const setAch = (a) => { RULESETS[ACH_ID].rules = achRules(a); };
+
   // Up to 29 days are kept: an optional "day before" sheet (page 0), the three main daily
   // sheets (pages 1 to 3), and up to 25 extra sheets for the days after (pages 4 to 28), so up
   // to 28 sheets in all: the longest period the rules count. While
@@ -171,6 +278,8 @@
       priorChosen: false,
       // Extra sheets after the main three, 0 to 4.
       extraSheets: 0,
+      // The table of hours for ACH, as entered under "Your accreditation hours".
+      ach: { ...ACH_DEFAULTS },
     };
   }
 
@@ -197,6 +306,7 @@
       priorChosen: raw.priorChosen === true,
       extraSheets: Number.isInteger(raw.extraSheets) && raw.extraSheets >= 0 && raw.extraSheets <= MAX_EXTRA ? raw.extraSheets : 0,
       example: raw.example === true,
+      ach: cleanAch(raw.ach),
     };
     if (Array.isArray(raw.pages)) {
       out.pages = raw.pages.slice(0, PAGES).map((pg) => {
@@ -402,6 +512,8 @@
 
   const saved = load();
   let state = saved || defaultState();
+  state.ach = cleanAch(state.ach);
+  setAch(state.ach);
   let result = null;
   // Which breach each marked slot belongs to, and the breach picked to explain (by key).
   let breachAt = new Map();
@@ -2306,8 +2418,100 @@
   const closeFolds = () => document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
   window.addEventListener('pageshow', closeFolds);
 
+  // "Your accreditation hours": the ACH table of hours. Each box changes the ACH limits straight
+  // away; a box left empty sets no limit for that row.
+  function buildAch() {
+    const box = $('#ach-table');
+    if (!box) return;
+    const inputs = {};
+    const num = (key, label) => {
+      const input = el('input', 'ach-input');
+      input.type = 'text';
+      input.inputMode = 'decimal';
+      input.autocomplete = 'off';
+      input.dataset.key = key;
+      input.setAttribute('aria-label', label);
+      inputs[key] = input;
+      return input;
+    };
+    const row = (title, ...parts) => {
+      const r = el('div', 'ach-row');
+      const t = el('div', 'ach-period', title);
+      const body = el('div', 'ach-limits');
+      for (const part of parts) body.append(typeof part === 'string' ? document.createTextNode(part) : part);
+      r.append(t, body);
+      return r;
+    };
+    const consecutive = el('label', 'ach-check');
+    const consecutiveBox = el('input');
+    consecutiveBox.type = 'checkbox';
+    consecutive.append(consecutiveBox, document.createTextNode(' 2 of them on consecutive days'));
+    box.replaceChildren(
+      row('Short periods',
+        'In any ', num('s1p', 'First short period, hours'), ' hours, max ', num('s1w', 'First short period, maximum work hours'), ' hours work', el('br'),
+        'In any ', num('s2p', 'Second short period, hours'), ' hours, max ', num('s2w', 'Second short period, maximum work hours'), ' hours work', el('br'),
+        'In any ', num('s3p', 'Third short period, hours'), ' hours, max ', num('s3w', 'Third short period, maximum work hours'), ' hours work'),
+      row('In any 24 hours', 'Max ', num('d1w', '24 hours, maximum work hours'), ' hours work, and ', num('d1r', '24 hours, continuous stationary rest hours'), ' continuous hours stationary rest'),
+      row('In any 7 days', 'Max ', num('w7w', '7 days, maximum work hours'), ' hours work, and max ', num('w7ln', '7 days, maximum long/night work hours'), ' hours long/night work'),
+      row('In any 14 days', 'Max ', num('d14w', '14 days, maximum work hours'), ' hours work, ', num('d14r24', '14 days, number of 24-hour rests'),
+        ' blocks of 24 continuous hours stationary rest, and ', num('d14n', '14 days, number of night rest breaks'), ' night rest breaks', consecutive),
+      row('Between 24-hour rests', 'Max ', num('b84', 'Maximum work hours between 24-hour rest breaks'), ' hours work'),
+    );
+    const warn = $('#ach-warning');
+    const show = () => {
+      for (const [key, input] of Object.entries(inputs)) {
+        if (document.activeElement !== input) input.value = state.ach[key] === '' ? '' : String(state.ach[key]);
+      }
+      consecutiveBox.checked = state.ach.d14c;
+      const outside = [];
+      if (state.ach.d1w !== '' && state.ach.d1w > 15.5) outside.push('more than 15½ hours work in 24 hours');
+      if (state.ach.d1r === '' || state.ach.d1r < 7) outside.push('less than 7 continuous hours stationary rest in 24 hours');
+      warn.hidden = !outside.length;
+      warn.textContent = outside.length
+        ? `Check your certificate: this table allows ${outside.join(' and ')}, which is outside the legislated outer limits for alternative compliance hours. Work beyond those limits is an escalated risk breach.`
+        : '';
+    };
+    const apply = () => {
+      setAch(state.ach);
+      save();
+      earlierBuiltFor = '';
+      restBuiltFor = '';
+      show();
+      update(true);
+    };
+    for (const [key, input] of Object.entries(inputs)) {
+      input.addEventListener('change', () => {
+        const v = input.value.trim();
+        const cleaned = cleanAch({ ...state.ach, [key]: v === '' ? '' : v });
+        const ok = v === '' || cleaned[key] === Number(v);
+        input.classList.toggle('invalid', !ok);
+        input.title = ok ? '' : 'Enter hours in quarter hours (.25, .5 or .75), or leave it empty for no limit';
+        if (!ok) return;
+        state.ach = cleaned;
+        apply();
+      });
+    }
+    consecutiveBox.addEventListener('change', () => {
+      state.ach = { ...state.ach, d14c: consecutiveBox.checked };
+      apply();
+    });
+    $('#ach-reset').addEventListener('click', () => {
+      state.ach = { ...ACH_DEFAULTS };
+      for (const input of Object.values(inputs)) { input.classList.remove('invalid'); input.title = ''; }
+      apply();
+    });
+    $('#ach-use').addEventListener('click', () => {
+      state.ruleset = ACH_ID;
+      $('#ruleset').value = ACH_ID;
+      update(true);
+      $('#ruleset').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    show();
+  }
+
   buildControls();
   buildImportExport();
+  buildAch();
   buildPrintOption();
   buildPlanControls();
   buildDetail();
