@@ -1924,8 +1924,10 @@
     const box = $('#summary');
     const hasWork = state.slots.includes('W');
     box.className = 'summary';
-    if (!hasWork && !result.breaches.length) {
-      box.replaceChildren(el('p', 'summary-title', 'Mark work time on the sheets to check it.'));
+    // Nothing to report until work is marked: the box stays hidden.
+    box.hidden = !hasWork && !result.breaches.length;
+    if (box.hidden) {
+      box.replaceChildren();
       return;
     }
     const count = result.breaches.length;
