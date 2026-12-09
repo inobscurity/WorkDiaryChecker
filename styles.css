@@ -93,7 +93,7 @@ body {
   background: transparent; color: #fff; font-weight: 600; cursor: pointer;
 }
 .theme-toggle:hover { background: rgba(255, 255, 255, 0.12); }
-.app-header h1 { margin: 0 0 4px; font-size: 1.5rem; letter-spacing: 0.01em; }
+.app-header h1 { margin: 0; padding-right: 110px; font-size: 1.5rem; letter-spacing: 0.01em; }
 .app-header p { margin: 0; max-width: 62ch; opacity: 0.9; }
 
 button, input, select { font: inherit; color: inherit; }
@@ -126,6 +126,18 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .earlier { margin: 16px 0 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
 .earlier h2 { margin: 0; font-size: 1.05rem; }
+/* Sections that fold away to their heading: tap the heading to open or close. */
+.fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-height: 28px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before {
+  content: ""; flex: none; width: 0; height: 0; border-style: solid; border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent var(--diary); transition: transform 0.15s;
+}
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold > summary h2 { margin: 0; font-size: 1.05rem; }
+.fold[open] > summary { margin-bottom: 6px; }
+.how-to { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
+.how-to .hint { margin: 0; }
 .earlier-lead { margin: 4px 0 10px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
 .earlier-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
 .earlier-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -470,7 +482,7 @@ body.detail-open { padding-bottom: 260px; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { background: #fff; color: #000; }
   /* The breach summary prints first, then one diary-style page per sheet. */
-  .app-header, .controls, .theme-toggle, .hint, .buttons, .limits, .planner, .breach-detail, .earlier,
+  .app-header, .controls, .theme-toggle, .hint, .how-to, .buttons, .limits, .planner, .breach-detail, .earlier,
   #sheets, .footer, .summary { display: none !important; }
   .wrap { max-width: none; padding: 0; }
   .summary { break-inside: avoid; }
