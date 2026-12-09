@@ -12,12 +12,15 @@
   // Risk categories, including the escalated thresholds, come from Schedule 2 of the regulation,
   // as they do for BFM. Kept here rather than in rules.js, which is shared with Mercury.
   const ACH_ID = 'ach-solo';
+  const ACH2_ID = 'ach-two-up';
   const ACH_DEFAULTS = {
     s1p: 6.25, s1w: 6, s2p: 9, s2w: 8.5, s3p: 12, s3w: 11,
     d1w: 14, d1r: 7,
     w7ln: 36, w7w: '',
     d14w: 144, d14r24: 2, d14n: 4, d14c: true,
     b84: 84,
+    // Two-up table, starting with BFM's two-up hours.
+    t24w: 14, t82p: 82, t82r: 10, t7w: 70, t7r24: 1, t7b: 24, t14w: 140, t14n: 4, t14c: false,
     // Whether the table is ACH (accreditation from 1 August 2026) or AFM (an accreditation granted
     // before then, which stays in force until it expires: 2025 Amendment Act, s 761).
     kind: 'ach',
@@ -27,7 +30,10 @@
     s1p: [0.25, 24], s1w: [0.25, 24], s2p: [0.25, 24], s2w: [0.25, 24], s3p: [0.25, 24], s3w: [0.25, 24],
     d1w: [0.25, 24], d1r: [0.25, 24], w7ln: [0, 168], w7w: [0.25, 168],
     d14w: [0.25, 336], d14r24: [0, 4], d14n: [0, 14], b84: [0.25, 336],
+    t24w: [0.25, 24], t82p: [1, 168], t82r: [0.25, 72], t7w: [0.25, 168], t7r24: [0, 2], t7b: [0, 168],
+    t14w: [0.25, 336], t14n: [0, 14],
   };
+  const ACH_COUNTS = new Set(['d14r24', 'd14n', 't7r24', 't14n']);
   const ACH_RISK_DAY = [H(0.75), H(1.25), H(1.5)];
   const ACH_RISK_WEEKS = [H(1.5), H(2.5), H(3)];
   const DAY_SLOTS = (n) => n * SLOTS_PER_DAY;
@@ -41,10 +47,11 @@
       const v = raw[key];
       if (v === '' || v === null) { out[key] = ''; continue; }
       const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(v.trim()) ? Number(v) : NaN;
-      const count = key === 'd14r24' || key === 'd14n';
+      const count = ACH_COUNTS.has(key);
       if (Number.isFinite(n) && n >= lo && n <= hi && (count ? Number.isInteger(n) : Number.isInteger(n * 4))) out[key] = n;
     }
     out.d14c = raw.d14c !== false;
+    out.t14c = raw.t14c === true;
     out.kind = raw.kind === 'afm' ? 'afm' : 'ach';
     return out;
   }
@@ -105,24 +112,82 @@
     return rules;
   }
 
+  // The two-up table: the same shape as BFM two-up.
+  function achRules2(a) {
+    const rules = [];
+    if (a.t24w !== '') {
+      rules.push({ id: 'ach2-24h', period: H(24), relevantRest: 1, maxWork: H(a.t24w), workRisk: ACH_RISK_DAY,
+        escalated: { maxWork: H(15.5) }, restText: 'No limit has been set' });
+    }
+    if (a.t82p !== '' && a.t82r !== '' && a.t82r < a.t82p) {
+      rules.push({ id: 'ach2-long', period: H(a.t82p), relevantRest: H(a.t82r), restBlocks: { length: H(a.t82r), count: 1 },
+        restText: `${a.t82r} continuous hours stationary rest` });
+    }
+    {
+      const r = { id: 'ach2-7d', period: DAY_SLOTS(7), relevantRest: H(24), workRisk: ACH_RISK_WEEKS };
+      const rest = [];
+      if (a.t7w !== '') r.maxWork = H(a.t7w);
+      if (a.t7r24) {
+        r.restBlocks = { length: H(24), count: a.t7r24 };
+        rest.push(a.t7r24 === 1 ? '24 continuous hours stationary rest' : `${a.t7r24} blocks of 24 continuous hours stationary rest`);
+      }
+      if (a.t7b) {
+        r.restInBlocks = { block: H(7), total: H(a.t7b) };
+        rest.push(`another ${a.t7b} hours stationary rest in blocks of at least 7 continuous hours`);
+      }
+      r.restText = rest.length ? rest.join(', and ') : 'No limit has been set';
+      if (r.maxWork != null || rest.length) rules.push(r);
+    }
+    {
+      const r = { id: 'ach2-14d', period: DAY_SLOTS(14), relevantNight: true, workRisk: ACH_RISK_WEEKS,
+        escalated: { maxWork: H(154), nightRest30: true }, maxWork: a.t14w !== '' ? H(a.t14w) : H(154) };
+      if (a.t14w === '') r.workText = 'Max 154 hours work (escalated risk threshold)';
+      if (a.t14n) {
+        const consecutive = a.t14c && a.t14n >= 2;
+        r.nightRests = { count: a.t14n, consecutive };
+        r.restText = `${a.t14n} night rest break${a.t14n === 1 ? '' : 's'}${consecutive ? ', 2 of them on consecutive days' : ''}`;
+      } else {
+        r.relevantNight = false;
+        r.relevantRest = H(24);
+        r.restText = 'No limit has been set';
+      }
+      rules.push(r);
+    }
+    rules.push({ id: 'ach2-28d', period: DAY_SLOTS(28), relevantRest: H(24), maxWork: H(288), escalated: { maxWork: H(288) },
+      workText: 'Max 288 hours work (escalated risk threshold)', restText: 'No limit has been set',
+      riskNote: 'Any work over 288 hours is an escalated risk breach: up to 30m over is substantial, up to 1h over is severe, more is critical.' });
+    return rules;
+  }
+
   RULESETS[ACH_ID] = {
-    name: 'ACH — your accreditation hours',
+    name: 'ACH — your accreditation hours (solo)',
     option: 'ach',
     source: 'the table of hours on your ACA-Fatigue certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2',
     alternative: true,
     rules: achRules(ACH_DEFAULTS),
   };
-  const achName = (a) => (a.kind === 'afm' ? 'AFM — your accreditation hours' : 'ACH — your accreditation hours');
+  RULESETS[ACH2_ID] = {
+    name: 'ACH — your accreditation hours (two-up)',
+    option: 'ach',
+    source: '',
+    alternative: true,
+    twoUp: true,
+    rules: achRules2(ACH_DEFAULTS),
+  };
   function setAch(a) {
-    const rs = RULESETS[ACH_ID];
-    rs.rules = achRules(a);
-    rs.option = a.kind === 'afm' ? 'afm' : 'ach';
-    rs.name = achName(a);
-    rs.source = a.kind === 'afm'
-      ? 'the AFM hours on your accreditation certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2'
-      : 'the table of hours on your ACA-Fatigue certificate, as entered under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2';
-    // The work option lists show the name.
-    document.querySelectorAll(`option[value="${ACH_ID}"]`).forEach((o) => { o.textContent = rs.name; });
+    const kind = a.kind === 'afm' ? 'AFM' : 'ACH';
+    const where = a.kind === 'afm'
+      ? 'the AFM hours on your accreditation certificate'
+      : 'the table of hours on your ACA-Fatigue certificate';
+    for (const [id, rules, suffix, table] of [[ACH_ID, achRules(a), ' (solo)', 'solo'], [ACH2_ID, achRules2(a), ' (two-up)', 'two-up']]) {
+      const rs = RULESETS[id];
+      rs.rules = rules;
+      rs.option = a.kind === 'afm' ? 'afm' : 'ach';
+      rs.name = `${kind} — your accreditation hours${suffix}`;
+      rs.source = `${where}, as entered in the ${table} table under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2`;
+      // The work option lists show the name.
+      document.querySelectorAll(`option[value="${id}"]`).forEach((o) => { o.textContent = rs.name; });
+    }
   }
 
   // Up to 29 days are kept: an optional "day before" sheet (page 0), the three main daily
@@ -2473,8 +2538,13 @@
       l.append(r, document.createTextNode(` ${text}`));
       kindGroup.append(l);
     }
+    const consecutive2 = el('label', 'ach-check');
+    const consecutiveBox2 = el('input');
+    consecutiveBox2.type = 'checkbox';
+    consecutive2.append(consecutiveBox2, document.createTextNode(' 2 of them on consecutive days'));
     box.replaceChildren(
       row('These hours are', kindGroup),
+      el('h3', 'ach-sub', 'Solo driver'),
       row('Short periods',
         'In any ', num('s1p', 'First short period, hours'), ' hours, max ', num('s1w', 'First short period, maximum work hours'), ' hours work', el('br'),
         'In any ', num('s2p', 'Second short period, hours'), ' hours, max ', num('s2w', 'Second short period, maximum work hours'), ' hours work', el('br'),
@@ -2484,6 +2554,12 @@
       row('In any 14 days', 'Max ', num('d14w', '14 days, maximum work hours'), ' hours work, ', num('d14r24', '14 days, number of 24-hour rests'),
         ' blocks of 24 continuous hours stationary rest, and ', num('d14n', '14 days, number of night rest breaks'), ' night rest breaks', consecutive),
       row('Between 24-hour rests', 'Max ', num('b84', 'Maximum work hours between 24-hour rest breaks'), ' hours work'),
+      el('h3', 'ach-sub', 'Two-up driver'),
+      row('In any 24 hours', 'Max ', num('t24w', 'Two-up, 24 hours, maximum work hours'), ' hours work'),
+      row('Longer period', 'In any ', num('t82p', 'Two-up, longer period, hours'), ' hours, ', num('t82r', 'Two-up, longer period, continuous stationary rest hours'), ' continuous hours stationary rest'),
+      row('In any 7 days', 'Max ', num('t7w', 'Two-up, 7 days, maximum work hours'), ' hours work, ', num('t7r24', 'Two-up, 7 days, number of 24-hour rests'),
+        ' blocks of 24 continuous hours stationary rest, and another ', num('t7b', 'Two-up, 7 days, rest hours in blocks of 7 hours'), ' hours stationary rest in blocks of at least 7 continuous hours'),
+      row('In any 14 days', 'Max ', num('t14w', 'Two-up, 14 days, maximum work hours'), ' hours work, and ', num('t14n', 'Two-up, 14 days, number of night rest breaks'), ' night rest breaks', consecutive2),
     );
     const warn = $('#ach-warning');
     const show = () => {
@@ -2491,10 +2567,12 @@
         if (document.activeElement !== input) input.value = state.ach[key] === '' ? '' : String(state.ach[key]);
       }
       consecutiveBox.checked = state.ach.d14c;
+      consecutiveBox2.checked = state.ach.t14c;
       kindBoxes[state.ach.kind].checked = true;
       const outside = [];
       if (state.ach.d1w !== '' && state.ach.d1w > 15.5) outside.push('more than 15½ hours work in 24 hours');
       if (state.ach.d1r === '' || state.ach.d1r < 7) outside.push('less than 7 continuous hours stationary rest in 24 hours');
+      if (state.ach.t24w !== '' && state.ach.t24w > 15.5) outside.push('more than 15½ hours work in 24 hours for a two-up driver');
       warn.hidden = !outside.length;
       warn.textContent = outside.length
         ? `Check your certificate: this table allows ${outside.join(' and ')}, which is outside the legislated outer limits for alternative compliance hours. Work beyond those limits is an escalated risk breach.`
@@ -2531,17 +2609,23 @@
       state.ach = { ...state.ach, d14c: consecutiveBox.checked };
       apply();
     });
+    consecutiveBox2.addEventListener('change', () => {
+      state.ach = { ...state.ach, t14c: consecutiveBox2.checked };
+      apply();
+    });
     $('#ach-reset').addEventListener('click', () => {
       state.ach = { ...ACH_DEFAULTS };
       for (const input of Object.values(inputs)) { input.classList.remove('invalid'); input.title = ''; }
       apply();
     });
-    $('#ach-use').addEventListener('click', () => {
-      state.ruleset = ACH_ID;
-      $('#ruleset').value = ACH_ID;
-      update(true);
-      $('#ruleset').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
+    for (const [button, id] of [['#ach-use', ACH_ID], ['#ach-use-two-up', ACH2_ID]]) {
+      $(button).addEventListener('click', () => {
+        state.ruleset = id;
+        $('#ruleset').value = id;
+        update(true);
+        $('#ruleset').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
     show();
   }
 

@@ -166,7 +166,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   padding: 8px 14px; min-height: 38px; border-radius: 6px; border: 1px solid var(--diary);
   background: var(--surface); color: var(--diary); font-weight: 600; cursor: pointer;
 }
-#ach-use { background: var(--diary); color: #fff; }
+#ach-use, #ach-use-two-up { background: var(--diary); color: #fff; }
+.ach-sub { margin: 14px 0 0; padding-bottom: 6px; font-size: 0.95rem; color: var(--diary); border-bottom: 1px solid var(--row-line); }
 @media (max-width: 600px) { .ach-row { grid-template-columns: 1fr; } }
 .earlier-lead { margin: 4px 0 10px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
 .earlier-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
