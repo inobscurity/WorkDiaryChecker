@@ -1423,7 +1423,7 @@
       puStatus.textContent = v ? v.text : '';
       puStatus.classList.toggle('bad', !!v && !v.ok);
     });
-    pu.append(puRow, el('p', 'personal-help', 'Up to 1 hour of private, non-commercial use, unladen and not towing, that doesn\'t count toward the work limits (solo drivers under Standard Hours, BFM or AFM). Mark it as work on the graph, enter the times here, and write "Personal Use", the place, the times and the end odometer in the comments.'), puStatus);
+    pu.append(puRow, el('p', 'personal-help', 'Up to 1 hour of private, non-commercial use, unladen and not towing, that doesn\'t count toward the work limits (solo drivers under Standard Hours, Standard Bus Hours, BFM or AFM). Mark it as work on the graph, enter the times here, and write "Personal Use", the place, the times and the end odometer in the comments.'), puStatus);
     notes.append(pu);
     sheet.append(notes);
 

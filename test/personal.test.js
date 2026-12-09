@@ -59,6 +59,17 @@ for (const [label, E] of [['15-minute', base], ['1-minute', base.withSlotMinutes
     assert.ok(!out.result.breaches.some((b) => b.kind === 'rest' && b.ruleId === 'std-7d'));
   });
 
+  test(`${label}: solo bus drivers are covered too`, () => {
+    const out = run('standard-bus', [[1, 5, 18]], [[1, 17, 18]]);
+    assert.equal(out.personal.results[0].ok, true);
+    assert.ok(!has24(out.result, 'bus-24h'));
+  });
+
+  test(`${label}: 48 hours after the last personal use started, it is allowed again`, () => {
+    const out = run('standard-solo', [[1, 5, 18], [3, 5, 18]], [[1, 17, 18], [3, 17, 18]]);
+    assert.equal(out.personal.results[1].ok, true);
+  });
+
   test(`${label}: not in consecutive 24-hour periods`, () => {
     const out = run('standard-solo', [[1, 5, 18], [2, 5, 18]], [[1, 17, 18], [2, 17, 18]]);
     assert.equal(out.personal.results[0].ok, true);

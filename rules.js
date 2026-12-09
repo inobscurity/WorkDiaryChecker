@@ -107,6 +107,7 @@
       name: 'Standard Hours — solo bus driver',
       option: 'standard-bus',
       source: 'Heavy Vehicle (Fatigue Management) National Regulation, Schedule 1, Table 2',
+      personalUse: true,
       rules: [
         ...SHORT_PERIODS('bus', 'Sch 1 Table 2'),
         { id: 'bus-24h', period: H(24), relevantRest: H(7), maxWork: H(12), workRisk: RISK_DAY, restBlocks: { length: H(7), count: 1 }, restText: '7 continuous hours stationary rest' },
@@ -995,7 +996,7 @@
   // rest (`inRest`, which don't break that rest), and a result for each block: { ok, reason }.
   const PERSONAL_REASONS = {
     order: 'the end time has to be after the start time.',
-    option: 'the exemption covers solo drivers under Standard Hours (Table 1), BFM or AFM only (Personal Use Notice ss 7, 10 and 11).',
+    option: 'the exemption covers solo drivers only, under Standard Hours, Standard Bus Hours, BFM or AFM (Personal Use Notice ss 7, 10 and 11).',
     length: 'it can be up to 1 hour, in one continuous period (Personal Use Notice ss 10 and 11).',
     nowork: 'no work is recorded in that time.',
     rest24: 'under BFM and AFM it has to be during 24 continuous hours of stationary rest (Personal Use Notice s 11(4)).',
