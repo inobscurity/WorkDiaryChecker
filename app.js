@@ -183,6 +183,8 @@
       const rs = RULESETS[id];
       rs.rules = rules;
       rs.option = a.kind === 'afm' ? 'afm' : 'ach';
+      // The Personal Use Notice covers AFM (solo), not ACH.
+      rs.personalUse = a.kind === 'afm' && id === ACH_ID;
       rs.name = `${kind} — your accreditation hours${suffix}`;
       rs.source = `${where}, as entered in the ${table} table under "Your accreditation hours". Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2`;
       // The work option lists show the name.
@@ -1640,72 +1642,34 @@
   // and it must be recorded in the sheet's comments (s 13). The vehicle must not be loaded or
   // towing (s 14), which the checker can't see. The driver marks the time as work on the graph
   // and enters it on the sheet. If a condition isn't met, the time counts as work as usual.
-  let personal = { exempt: new Set(), inRest: new Set(), byPage: {} };
+  let personal = { byPage: {} };
 
-  function personalUse(slots) {
-    const out = { exempt: new Set(), inRest: new Set(), byPage: {} };
-    const end = slots.length;
+  // The personal use entered on the sheets, checked with the shared rules (rules.js).
+  function personalBlocks() {
+    const blocks = [];
     const toSlot = (t) => { const [h, m] = t.split(':').map(Number); return (h * 60 + m) / SLOT_MINUTES; };
-    let previous = null;
     for (let p = 0; p < PAGES; p++) {
       const pg = state.pages[p];
       if (!pg.personalFrom || !pg.personalTo) continue;
       if (p < FIRST && !state.showDayBefore) continue;
       const base = p * SLOTS_PER_DAY;
-      if (base >= end) continue;
-      const a = base + toSlot(pg.personalFrom);
-      const b = Math.min(end, base + toSlot(pg.personalTo));
-      const when = `${pg.personalFrom} to ${pg.personalTo}`;
-      const fail = (why) => { out.byPage[p] = { ok: false, text: `Personal use ${when} isn't left out of the work limits: ${why} It counts as work.` }; };
-      const id = optionFor(p);
-      const covered = id === 'standard-solo' || id === 'bfm-solo' || (id === ACH_ID && state.ach.kind === 'afm');
-      if (b <= a) { fail('the end time has to be after the start time.'); continue; }
-      if (!covered) { fail(`the exemption covers solo drivers under Standard Hours (Table 1), BFM or AFM only, not ${RULESETS[id].name} (Notice ss 7, 10 and 11).`); continue; }
-      if (b - a > H(1)) { fail('it can be up to 1 hour, in one continuous period (Notice ss 10 and 11).'); continue; }
-      const work = [];
-      for (let i = a; i < b; i++) if (slots[i] === 'W') work.push(i);
-      if (!work.length) { fail('no work is marked on the graph in that time. Mark the personal use as work on the graph.'); continue; }
-      // The rest around it, with the personal use counted as rest.
-      let s0 = a;
-      while (s0 > 0 && slots[s0 - 1] !== 'W') s0--;
-      let e0 = b;
-      while (e0 < end && slots[e0] !== 'W') e0++;
-      const open = e0 >= end;
-      // Inside a rest break only with rest on both sides: straight after or before work, it is
-      // next to the rest, not in it.
-      const inside = a > s0 && b < e0;
-      const in24 = inside && e0 - s0 >= H(24);
-      if (id !== 'standard-solo' && !in24) { fail('under BFM and AFM it has to be during 24 continuous hours of stationary rest (Notice s 11(4)).'); continue; }
-      if (in24 && a - s0 < H(1)) { fail('it can\'t be in the first hour of a 24-hour stationary rest break (Notice ss 10(5) and 11(5)).'); continue; }
-      if (in24 && !open && e0 - b < H(3)) { fail('it can\'t be in the last 3 hours of a 24-hour stationary rest break (Notice ss 10(5) and 11(5)).'); continue; }
-      if (previous != null && a - previous < H(48)) { fail('it can\'t be used in consecutive 24-hour periods (Notice s 12). The checker takes that as less than 48 hours after the last personal use started.'); continue; }
-      if (!/personal use/i.test(pg.comments || '')) { fail('write "Personal Use" in this sheet\'s comments, with the location, the start and end times, and the odometer at the end (Notice s 13).'); continue; }
-      for (const i of work) {
-        out.exempt.add(i);
-        if (in24) out.inRest.add(i);
-      }
-      previous = a;
-      out.byPage[p] = { ok: true, text: `Personal use ${when}: not counted toward the maximum work limits (Personal Use Notice 2026)${in24 ? ', and taken within a 24-hour stationary rest' : '. Rest limits still count it as work'}. The vehicle must not be carrying a load or towing.` };
+      blocks.push({ from: base + toSlot(pg.personalFrom), to: base + toSlot(pg.personalTo), rulesetId: optionFor(p),
+        recorded: /personal use/i.test(pg.comments || ''), page: p, when: `${pg.personalFrom} to ${pg.personalTo}` });
     }
-    return out;
+    return blocks;
   }
 
-  // Runs the check with personal use left out of the work limits. Work limits are checked with
-  // the personal use as rest. Rest limits are too, where it is inside a 24-hour rest (which it
-  // doesn't break); elsewhere rest limits count it as work.
   function checkWithPersonalUse(slots, opts) {
-    personal = personalUse(slots);
-    if (!personal.exempt.size) return check(slots, state.ruleset, opts);
-    const asRest = slots.map((v, i) => (personal.exempt.has(i) ? 'R' : v));
-    const res = check(asRest, state.ruleset, opts);
-    if (personal.inRest.size < personal.exempt.size) {
-      const forRest = slots.map((v, i) => (personal.inRest.has(i) ? 'R' : v));
-      const restKinds = new Set(['rest', 'night']);
-      const withWork = check(forRest, state.ruleset, opts);
-      res.breaches = [...res.breaches.filter((b) => !restKinds.has(b.kind)), ...withWork.breaches.filter((b) => restKinds.has(b.kind))]
-        .sort((x, y) => x.start - y.start);
+    const blocks = personalBlocks().filter((b) => b.from < slots.length);
+    const out = window.EWD.checkPersonal(slots, state.ruleset, opts, blocks);
+    personal = { byPage: {} };
+    for (const r of out.personal.results) {
+      const { page, when } = r.block;
+      personal.byPage[page] = r.ok
+        ? { ok: true, text: `Personal use ${when}: not counted toward the maximum work limits (Personal Use Notice 2026)${r.inRest ? ', and taken within a 24-hour stationary rest' : '. Rest limits still count it as work'}. The vehicle must not be carrying a load or towing.` }
+        : { ok: false, text: `Personal use ${when} isn't left out of the work limits: ${r.reason === 'nowork' ? 'no work is marked on the graph in that time. Mark the personal use as work on the graph.' : r.reason === 'record' ? 'write "Personal Use" in this sheet\'s comments, with the location, the start and end times, and the odometer at the end (Personal Use Notice s 13).' : window.EWD.PERSONAL_REASONS[r.reason]} It counts as work.` };
     }
-    return res;
+    return out.result;
   }
 
   function render(full) {
