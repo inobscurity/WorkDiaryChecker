@@ -148,6 +148,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .fold[open] > summary { margin-bottom: 6px; }
 .how-to { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
 .how-to .hint { margin: 0; }
+.personal-use { margin-top: 10px; }
+.personal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.personal-row .meta-label { margin-right: 4px; }
+.personal-time { padding: 4px 6px; min-height: 34px; border: 1px solid var(--field-edge); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.personal-help { margin: 4px 0 0; font-size: 0.8rem; color: var(--muted); max-width: 80ch; }
+.personal-status { margin: 6px 0 0; padding: 6px 10px; border-radius: 6px; font-size: 0.85rem; background: var(--green-light); color: var(--green); border: 1px solid var(--green); }
+.personal-status.bad { background: var(--note); color: var(--warn-ink); border-color: var(--note-edge); }
 .ach { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
 .ach-lead { margin: 0 0 8px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
 .ach-table { display: grid; gap: 0; margin: 10px 0; border-top: 1px solid var(--row-line); }
