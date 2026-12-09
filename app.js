@@ -922,10 +922,7 @@
     graph.append(svgEl('path', { d, class: 'g-pen g-line' }));
     // Work that breaks a limit in red, as on screen, including the stroke up into it and down
     // out of it.
-    // Whether to show breaches in red on the printout (the tick box next to Print).
-    const box = $('#print-breaches');
-    const showBreaches = box ? box.checked : breachLineWanted();
-    for (let q = 0; showBreaches && q < SLOTS_PER_DAY; q++) {
+    for (let q = 0; q < SLOTS_PER_DAY; q++) {
       const i = base + q;
       if (state.slots[i] !== 'W' || !breachAt.has(i)) continue;
       graph.append(svgEl('line', { x1: q * 10, y1: 25, x2: q * 10 + 10, y2: 25, class: 'g-pen g-breach' }));
@@ -947,6 +944,10 @@
     }
     const breachLabel = label('BREACH');
     breachLabel.classList.add('ps-label-breach');
+    // The tick box next to Print chooses whether the BREACH line prints. The work line is red
+    // where it's in breach either way.
+    const box = $('#print-breaches');
+    const showBreaches = box ? box.checked : breachLineWanted();
     if (showBreaches) rows.append(breachLabel, strip, el('div', 'ps-breach-end'));
     else rows.classList.add('ps-rows-no-breach');
     rows.append(el('div', 'ps-label ps-blank'), axis());
