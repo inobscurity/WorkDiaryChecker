@@ -835,6 +835,14 @@
     for (let q = midnightBefore ? 1 : 0; q <= SLOTS_PER_DAY; q++) {
       // The place at midnight goes on the sheet where the work stopped, at 24:00.
       if (q === SLOTS_PER_DAY && !endsAtMidnight(p)) break;
+      // Only print a place or odometer where the screen's changes table shows a change. Entries
+      // left behind after the graph was edited stay saved but aren't printed.
+      if (q < SLOTS_PER_DAY) {
+        const i = base + q;
+        const v = state.slots[i];
+        const prev = i > 0 ? state.slots[i - 1] : null;
+        if (!((v && v !== prev) || (!v && prev && q > 0))) continue;
+      }
       const c = state.changes[base + q];
       if (!c) continue;
       if (c.odometer) mark(odo, c.odometer, q);
