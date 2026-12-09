@@ -2298,6 +2298,11 @@
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
+  // The fold-away sections always start closed, including when the phone brings the page back
+  // from memory (e.g. going back to it) with them left open.
+  const closeFolds = () => document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
+  window.addEventListener('pageshow', closeFolds);
+
   buildControls();
   buildImportExport();
   buildPrintOption();
