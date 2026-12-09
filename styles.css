@@ -73,6 +73,8 @@ button, input, select { font: inherit; color: inherit; }
 .buttons button:hover { background: var(--diary-light); }
 #example { background: var(--diary); color: #fff; }
 #example:hover { background: #0a5753; }
+.print-option { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--muted); cursor: pointer; }
+.print-option input { width: 18px; height: 18px; accent-color: var(--diary); }
 .buttons button.confirming { background: var(--red); border-color: var(--red); color: #fff; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--diary); outline-offset: 2px; }
 
@@ -489,6 +491,7 @@ body.detail-open { padding-bottom: 260px; }
   grid-template-rows: 15mm 15mm 1fr 5.5mm 5mm 12mm 12mm 3.5mm 5mm;
   min-height: 0;
 }
+.ps-rows.ps-rows-no-breach { grid-template-rows: 15mm 15mm 1fr 5.5mm 5mm 12mm 12mm 5mm; }
 .ps-label { border-right: 0.3mm solid #000; border-bottom: 0.2mm solid #000; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 0.5mm 1mm; font-size: 6.5pt; }
 .ps-label strong { font-weight: 700; font-size: 6.8pt; }
 .ps-label small { font-size: 5.5pt; color: #333; }

@@ -368,6 +368,30 @@
     });
   }
 
+  // Whether printed sheets carry the red BREACH line. A choice for this device, kept apart from
+  // the entries so loading someone else's file doesn't change it.
+  const PRINT_BREACHES_KEY = `${STORAGE_KEY}-print-breaches`;
+  function breachLineWanted() {
+    try {
+      return localStorage.getItem(PRINT_BREACHES_KEY) !== 'no';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function buildPrintOption() {
+    const box = $('#print-breaches');
+    if (!box) return;
+    box.checked = breachLineWanted();
+    box.addEventListener('change', () => {
+      try {
+        localStorage.setItem(PRINT_BREACHES_KEY, box.checked ? 'yes' : 'no');
+      } catch (e) {
+        // Without storage the choice lasts until the page is closed.
+      }
+    });
+  }
+
   function save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -920,7 +944,10 @@
     }
     const breachLabel = label('BREACH');
     breachLabel.classList.add('ps-label-breach');
-    rows.append(breachLabel, strip, el('div', 'ps-breach-end'));
+    const box = $('#print-breaches');
+    const showBreaches = box ? box.checked : breachLineWanted();
+    if (showBreaches) rows.append(breachLabel, strip, el('div', 'ps-breach-end'));
+    else rows.classList.add('ps-rows-no-breach');
     rows.append(el('div', 'ps-label ps-blank'), axis());
     acts.append(rows);
     ps.append(acts);
@@ -2272,6 +2299,7 @@
 
   buildControls();
   buildImportExport();
+  buildPrintOption();
   buildPlanControls();
   buildDetail();
   for (let p = 0; p < PAGES; p++) buildSheet(p);
