@@ -128,14 +128,6 @@
         { id: 'std2-14d', period: DAYS(14), relevantNight: true, maxWork: H(120), workRisk: RISK_WEEKS, nightRests: { count: 4, consecutive: true }, restText: '2 night rest breaks, and 2 night rest breaks taken on consecutive days' },
       ],
     },
-    // A two-up bus driver works to the two-up table (Table 3); the sheet ticks Standard Bus.
-    'standard-bus-two-up': {
-      name: 'Standard Hours — two-up bus driver',
-      option: 'standard-bus',
-      source: 'Heavy Vehicle (Fatigue Management) National Regulation, Schedule 1, Table 3 (two-up drivers, including buses)',
-      twoUp: true,
-      rules: null,
-    },
     'bfm-solo': {
       name: 'BFM — solo driver',
       option: 'bfm',
@@ -171,7 +163,6 @@
     },
   };
 
-  RULESETS['standard-bus-two-up'].rules = RULESETS['standard-two-up'].rules;
 
   function formatDuration(slots) {
     const minutes = slots * SLOT_MINUTES;

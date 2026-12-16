@@ -369,7 +369,13 @@
 
   // Keeps only what the app knows, each of the right kind and size, from a save or an imported
   // file. Anything else is dropped, so a file from anywhere can't put unexpected data in.
+  // Work options that have been taken out, and what entries saved with them use now. There is no
+  // separate two-up bus option: two-up bus drivers work to the two-up table (Table 3).
+  const RETIRED_OPTIONS = { 'standard-bus-two-up': 'standard-two-up' };
+  const currentOption = (id) => RETIRED_OPTIONS[id] || id;
+
   function cleanSaved(raw) {
+    if (raw && typeof raw === 'object') raw = { ...raw, ruleset: currentOption(raw.ruleset) };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' && Number.isFinite(v) ? String(v).slice(0, max) : '');
     const iso = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
@@ -400,7 +406,7 @@
         page.zone = oneOf(page.zone, ZONES);
         page.twoUpIssued = oneOf(page.twoUpIssued, ZONES);
         page.twoUpOption = oneOf(page.twoUpOption, TWO_UP_OPTIONS);
-        page.option = RULESETS[page.option] ? page.option : '';
+        page.option = RULESETS[currentOption(page.option)] ? currentOption(page.option) : '';
         const quarter = (v) => (/^(([01]\d|2[0-3]):(00|15|30|45)|24:00)$/.test(v) ? v : '');
         page.personalFrom = quarter(page.personalFrom);
         page.personalTo = quarter(page.personalTo);
