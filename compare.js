@@ -1,0 +1,213 @@
+// Compare two exports: loads two files made with Export and draws both diaries on the same daily
+// sheets, Diary A in blue and Diary B in orange, with the times they differ shaded. The files are
+// only read in the browser: nothing is saved, and the entries on this page aren't touched.
+(() => {
+  const E = window.EWD;
+  const SPD = E.SLOTS_PER_DAY;
+  const SLOT_MIN = (24 * 60) / SPD;
+  const EXPORT_APP = 'Work Diary Checker';
+  const SVG = 'http://www.w3.org/2000/svg';
+  const loaded = { a: null, b: null };
+
+  const $ = (sel) => document.querySelector(sel);
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function svgEl(tag, attrs) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  }
+
+  // Dates as day numbers, so the two diaries line up by date.
+  const dayNo = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); };
+  const isoOf = (n) => new Date(n * 86400000).toISOString().slice(0, 10);
+  const dayText = (n) => new Date(n * 86400000).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const clock = (slot) => { const m = slot * SLOT_MIN; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  const hm = (slots) => { const m = slots * SLOT_MIN; const h = Math.floor(m / 60); return h && m % 60 ? `${h}h ${m % 60}m` : h ? `${h}h` : `${m % 60}m`; };
+
+  // An export, read into { name, ruleset, days: Map(dayNo -> 96 slots), first, last, check }.
+  // Only the sheets in use count: the day before when it's shown, the three sheets and any extra.
+  function readExport(text, fileName) {
+    let file;
+    try { file = JSON.parse(text); } catch (e) { throw new Error("This isn't an export file (it couldn't be read)."); }
+    const s = file && file.app === EXPORT_APP ? file.entries : null;
+    if (!s || !Array.isArray(s.slots) || !s.slots.length || s.slots.length % SPD) throw new Error("This isn't an export from the Work Diary Checker.");
+    if (typeof s.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) throw new Error('This export has no date for its first sheet.');
+    const slots = s.slots.map((v) => (v === 'W' ? 'W' : 'R'));
+    const total = slots.length / SPD;
+    // Exports from before the day-before sheet held three days, starting with the first sheet.
+    const firstPage = total === 3 ? 0 : 1;
+    const extra = Number.isInteger(s.extraSheets) && s.extraSheets > 0 ? s.extraSheets : 0;
+    const from = firstPage && s.showDayBefore === true ? 0 : firstPage;
+    const to = Math.min(total, firstPage + 3 + extra);
+    const start = dayNo(s.startDate) - firstPage;
+    const days = new Map();
+    for (let p = from; p < to; p++) days.set(start + p, slots.slice(p * SPD, (p + 1) * SPD));
+    const name = String(s.driver || '').trim().slice(0, 60) || fileName.replace(/\.json$/i, '').slice(0, 60);
+    const ruleset = s.ruleset === 'standard-bus-two-up' ? 'standard-two-up' : s.ruleset;
+    const out = { name, ruleset, days, first: start + from, last: start + to - 1, check: null };
+    // Its breaches, under its own work options. Accreditation hours (ACH or AFM) are on each
+    // diary's own table, so they aren't checked here.
+    const pages = Array.isArray(s.pages) ? s.pages : [];
+    const optionAt = (p) => { let id = ruleset; for (let k = 0; k <= p; k++) if (pages[k] && E.RULESETS[pages[k].option]) id = pages[k].option; return id; };
+    const segments = [];
+    for (let p = 0; p < to; p++) {
+      const id = optionAt(p);
+      const last = segments[segments.length - 1];
+      if (last && last.rulesetId === id) last.to = (p + 1) * SPD;
+      else segments.push({ from: p * SPD, to: (p + 1) * SPD, rulesetId: id });
+    }
+    const ach = segments.some((g) => /^ach-/.test(g.rulesetId));
+    if (E.RULESETS[ruleset] && !ach) {
+      const fmtTime = (i) => `${dayText(start + Math.floor(i / SPD))} ${clock(i % SPD)}`;
+      try { out.check = E.check(slots.slice(0, to * SPD), ruleset, { fmtTime, segments }); } catch (e) { out.check = null; }
+      out.under = [...new Set(segments.filter((g) => g.to > from * SPD).map((g) => E.RULESETS[g.rulesetId].name))].join(', then ');
+    } else out.under = ach ? 'accreditation hours (not checked here)' : 'an unknown work option';
+    return out;
+  }
+
+  // One daily sheet with both diaries: a work row and a rest row, A's line just above B's.
+  function sheetGraph(a, b) {
+    const svg = svgEl('svg', { viewBox: '0 0 960 120', preserveAspectRatio: 'none', class: 'cmp-graph', role: 'img' });
+    for (let q = 0; q < SPD; q++) {
+      if (a && b && a[q] !== b[q]) svg.append(svgEl('rect', { x: q * 10, y: 0, width: 10, height: 120, class: 'cmp-diff' }));
+    }
+    svg.append(svgEl('line', { x1: 0, y1: 60, x2: 960, y2: 60, class: 'cmp-grid' }));
+    for (let h = 0; h <= 24; h++) svg.append(svgEl('line', { x1: h * 40, y1: 0, x2: h * 40, y2: 120, class: h % 6 ? 'cmp-grid' : 'cmp-grid cmp-grid-6' }));
+    const line = (slots, workY, restY, cls) => {
+      if (!slots) return;
+      let d = '';
+      for (let q = 0; q < SPD; q++) {
+        const y = slots[q] === 'W' ? workY : restY;
+        d += q === 0 ? `M0 ${y}` : `V${y}`;
+        d += `H${(q + 1) * 10}`;
+      }
+      svg.append(svgEl('path', { d, class: `cmp-line ${cls}` }));
+    };
+    line(b, 36, 96, 'cmp-b');
+    line(a, 24, 84, 'cmp-a');
+    return svg;
+  }
+
+  // The times on one day where the two differ: "05:00–06:30: A work, B rest".
+  function differences(a, b) {
+    const out = [];
+    let q = 0;
+    while (q < SPD) {
+      if (a[q] === b[q]) { q++; continue; }
+      const start = q;
+      const kind = a[q];
+      while (q < SPD && a[q] !== b[q] && a[q] === kind) q++;
+      out.push(`${clock(start)}–${q === SPD ? '24:00' : clock(q)}: ${names.a} ${kind === 'W' ? 'work' : 'rest'}, ${names.b} ${kind === 'W' ? 'rest' : 'work'} (${hm(q - start)})`);
+    }
+    return out;
+  }
+
+  let names = { a: 'A', b: 'B' };
+
+  function render() {
+    const out = $('#cmp-result');
+    out.replaceChildren();
+    const a = loaded.a;
+    const b = loaded.b;
+    if (!a && !b) return;
+    names = { a: a ? `A (${a.name})` : 'A', b: b ? `B (${b.name})` : 'B' };
+
+    const head = el('div', 'cmp-key');
+    for (const [k, d] of [['a', a], ['b', b]]) {
+      const item = el('div', `cmp-key-item cmp-key-${k}`);
+      item.append(el('span', `cmp-swatch cmp-swatch-${k}`), el('b', null, k === 'a' ? 'Diary A' : 'Diary B'));
+      if (d) {
+        const n = d.check ? d.check.breaches.length : null;
+        item.append(el('span', null, ` ${d.name} · ${dayText(d.first)} to ${dayText(d.last)} · ${d.under}${n == null ? '' : ` · ${n ? `${n} breach${n === 1 ? '' : 'es'}` : 'no breaches'}`}`));
+      } else item.append(el('span', 'cmp-muted', ' not loaded yet'));
+      head.append(item);
+    }
+    out.append(head);
+    if (!a || !b) return;
+
+    const first = Math.min(a.first, b.first);
+    const last = Math.max(a.last, b.last);
+    let diffDays = 0;
+    let diffSlots = 0;
+    let workA = 0;
+    let workB = 0;
+    const sheets = [];
+    for (let n = first; n <= last; n++) {
+      const da = a.days.get(n) || null;
+      const db = b.days.get(n) || null;
+      const wa = da ? da.filter((v) => v === 'W').length : 0;
+      const wb = db ? db.filter((v) => v === 'W').length : 0;
+      workA += wa;
+      workB += wb;
+      const diffs = da && db ? differences(da, db) : [];
+      const slotsDiff = da && db ? da.filter((v, q) => v !== db[q]).length : 0;
+      if (slotsDiff) { diffDays++; diffSlots += slotsDiff; }
+      const sheet = el('section', 'cmp-sheet');
+      const title = el('div', 'cmp-sheet-head');
+      title.append(el('h3', null, dayText(n)), el('span', 'cmp-totals', `Work: A ${da ? hm(wa) : '—'} · B ${db ? hm(wb) : '—'}`));
+      sheet.append(title);
+      const labels = el('div', 'cmp-hours');
+      for (const h of [0, 6, 12, 18, 24]) labels.append(el('span', null, h === 0 ? 'Mid' : h === 12 ? 'Noon' : h === 24 ? 'Mid' : String(h % 12)));
+      const body = el('div', 'cmp-body');
+      const rows = el('div', 'cmp-rows');
+      rows.append(el('span', null, 'Work'), el('span', null, 'Rest'));
+      body.append(rows, sheetGraph(da, db));
+      sheet.append(labels, body);
+      if (!da || !db) sheet.append(el('p', 'cmp-note', `Only in ${da ? names.a : names.b}: the other diary has no sheet for this day.`));
+      else if (!diffs.length) sheet.append(el('p', 'cmp-same', 'The same in both.'));
+      else {
+        const list = el('ul', 'cmp-diffs');
+        for (const t of diffs) list.append(el('li', null, t));
+        sheet.append(list);
+      }
+      sheets.push(sheet);
+    }
+    const sum = el('div', `summary ${diffSlots ? 'bad' : 'good'} cmp-summary`);
+    sum.append(el('p', 'summary-title', diffSlots
+      ? `They differ by ${hm(diffSlots)} on ${diffDays} day${diffDays === 1 ? '' : 's'}`
+      : 'The two diaries are the same on every day they share'));
+    sum.append(el('p', 'facts', `Total work: ${names.a} ${hm(workA)}, ${names.b} ${hm(workB)}. Shaded times on the sheets are where they differ.`));
+    out.append(sum, ...sheets);
+  }
+
+  function pick(which, file) {
+    const msg = $(`#cmp-msg-${which}`);
+    msg.textContent = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { msg.textContent = 'That file is too big to be an export.'; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        loaded[which] = readExport(String(reader.result), file.name);
+        msg.textContent = `Loaded ${file.name}`;
+      } catch (e) {
+        loaded[which] = null;
+        msg.textContent = e.message;
+      }
+      render();
+    };
+    reader.onerror = () => { msg.textContent = "The file couldn't be read."; };
+    reader.readAsText(file);
+  }
+
+  function start() {
+    for (const which of ['a', 'b']) {
+      const input = $(`#cmp-file-${which}`);
+      if (input) input.addEventListener('change', () => pick(which, input.files[0]));
+    }
+    const clear = $('#cmp-clear');
+    if (clear) clear.addEventListener('click', () => {
+      loaded.a = null;
+      loaded.b = null;
+      for (const which of ['a', 'b']) { $(`#cmp-file-${which}`).value = ''; $(`#cmp-msg-${which}`).textContent = ''; }
+      render();
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
