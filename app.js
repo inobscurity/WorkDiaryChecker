@@ -2602,6 +2602,9 @@
     }
   };
 
+  // A blank set of sheets for a new driver in "Two drivers" (compare.js): the first sheet today.
+  window.blankEntries = () => ({ ...defaultState(), dateChosen: true });
+
   // Installed as an app, the page keeps working offline. Not available when opened as a file.
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
