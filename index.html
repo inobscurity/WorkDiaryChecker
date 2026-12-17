@@ -252,25 +252,64 @@
     </details>
 
     <details class="fold cmp">
-      <summary><h2>Compare two exports</h2></summary>
-      <p class="ach-lead">Load two files made with <b>Export</b>, for example from two drivers, to see how
-        their work lines up. Both are drawn on the same daily sheets:
-        Diary A in blue and Diary B in orange, with the times they differ shaded. Places and
-        odometer readings are above the graph: where both diaries have the same, it shows once, in black
-        (white in dark mode). The files are only
-        read here: your own entries on this page don't change.</p>
+      <summary><h2>Two drivers</h2></summary>
+      <p class="ach-lead">Draw two drivers' work diaries, or load them from files made with <b>Export</b>, to
+        see how their work lines up. Both go on the same daily sheets: Driver 1 in blue and Driver 2
+        in orange, with the times they differ shaded, each driver's breaches in red as on the main
+        sheets, and places and odometer readings above the graph (once, in black, or white in dark
+        mode, where both drivers have the same). These are kept apart from the main sheets, which
+        don't change.</p>
       <div class="cmp-pick">
-        <label class="cmp-file cmp-file-a"><span><span class="cmp-swatch cmp-swatch-a"></span>Diary A</span>
-          <input type="file" id="cmp-file-a" accept=".json,application/json"></label>
-        <p id="cmp-msg-a" class="cmp-msg" role="status"></p>
-        <label class="cmp-file cmp-file-b"><span><span class="cmp-swatch cmp-swatch-b"></span>Diary B</span>
-          <input type="file" id="cmp-file-b" accept=".json,application/json"></label>
-        <p id="cmp-msg-b" class="cmp-msg" role="status"></p>
+        <div class="cmp-panel cmp-panel-a" id="cmp-panel-a">
+          <h3><span class="cmp-swatch cmp-swatch-a"></span>Driver 1</h3>
+          <div class="cmp-start">
+            <button type="button" class="cmp-blank">Start blank sheets</button>
+          </div>
+          <div class="cmp-details" hidden>
+            <label>Driver name<input type="text" data-field="driver" maxlength="60" autocomplete="off"></label>
+            <label>Date of first sheet<input type="date" data-field="startDate"></label>
+            <label>Number of sheets<select data-field="sheets"></select></label>
+            <label>Work option<select data-field="ruleset"></select></label>
+          </div>
+          <label class="cmp-file">Load an export<input type="file" id="cmp-file-a" accept=".json,application/json"></label>
+          <div class="cmp-panel-buttons">
+            <button type="button" class="cmp-export" disabled>Export Driver 1</button>
+            <button type="button" class="cmp-remove" hidden>Remove Driver 1</button>
+          </div>
+          <p id="cmp-msg-a" class="cmp-msg" role="status"></p>
+        </div>
+        <div class="cmp-panel cmp-panel-b" id="cmp-panel-b">
+          <h3><span class="cmp-swatch cmp-swatch-b"></span>Driver 2</h3>
+          <div class="cmp-start">
+            <button type="button" class="cmp-blank">Start blank sheets</button>
+          </div>
+          <div class="cmp-details" hidden>
+            <label>Driver name<input type="text" data-field="driver" maxlength="60" autocomplete="off"></label>
+            <label>Date of first sheet<input type="date" data-field="startDate"></label>
+            <label>Number of sheets<select data-field="sheets"></select></label>
+            <label>Work option<select data-field="ruleset"></select></label>
+          </div>
+          <label class="cmp-file">Load an export<input type="file" id="cmp-file-b" accept=".json,application/json"></label>
+          <div class="cmp-panel-buttons">
+            <button type="button" class="cmp-export" disabled>Export Driver 2</button>
+            <button type="button" class="cmp-remove" hidden>Remove Driver 2</button>
+          </div>
+          <p id="cmp-msg-b" class="cmp-msg" role="status"></p>
+        </div>
       </div>
+      <fieldset class="cmp-drawing">
+        <legend>Draw on the sheets for</legend>
+        <label><input type="radio" name="cmp-drawing" value="a"> <span class="cmp-swatch cmp-swatch-a"></span>Driver 1</label>
+        <label><input type="radio" name="cmp-drawing" value="b"> <span class="cmp-swatch cmp-swatch-b"></span>Driver 2</label>
+        <p class="cmp-msg">Tap or drag along the Work row or the Rest row of a sheet, as on the main sheets.
+          Enter places and odometer readings in the table under each sheet.</p>
+      </fieldset>
       <div class="cmp-buttons">
-        <button type="button" id="cmp-print">Print the comparison</button>
-        <button type="button" id="cmp-clear">Clear the comparison</button>
+        <button type="button" id="cmp-print">Print both drivers</button>
+        <button type="button" id="cmp-export-both" disabled>Export both in one file</button>
+        <button type="button" id="cmp-clear">Clear both drivers</button>
       </div>
+      <p id="cmp-msg-both" class="cmp-msg" role="status"></p>
       <div id="cmp-result" class="cmp-result"></div>
     </details>
 
