@@ -255,7 +255,9 @@
       <summary><h2>Compare two exports</h2></summary>
       <p class="ach-lead">Load two files made with <b>Export</b>, for example from two drivers, to see how
         their work lines up. Both are drawn on the same daily sheets:
-        Diary A in blue and Diary B in orange, with the times they differ shaded. The files are only
+        Diary A in blue and Diary B in orange, with the times they differ shaded. Places and
+        odometer readings are above the graph: where both diaries have the same, it shows once, in black
+        (white in dark mode). The files are only
         read here: your own entries on this page don't change.</p>
       <div class="cmp-pick">
         <label class="cmp-file cmp-file-a"><span><span class="cmp-swatch cmp-swatch-a"></span>Diary A</span>
@@ -265,7 +267,10 @@
           <input type="file" id="cmp-file-b" accept=".json,application/json"></label>
         <p id="cmp-msg-b" class="cmp-msg" role="status"></p>
       </div>
-      <button type="button" id="cmp-clear">Clear the comparison</button>
+      <div class="cmp-buttons">
+        <button type="button" id="cmp-print">Print the comparison</button>
+        <button type="button" id="cmp-clear">Clear the comparison</button>
+      </div>
       <div id="cmp-result" class="cmp-result"></div>
     </details>
 

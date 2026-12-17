@@ -176,22 +176,32 @@
       const body = el('div', 'cmp-body');
       const rows = el('div', 'cmp-rows');
       rows.append(el('span', null, 'Work'), el('span', null, 'Rest'));
-      // Diary A's odometer and places above the graph, Diary B's below, as on the printout.
-      const markRow = (day, field, which, label) => {
-        if (!day || !day.marks.some((m) => m[field])) return [];
-        const row = el('div', `cmp-marks cmp-marks-${field} cmp-marks-${which}`);
-        for (const m of day.marks) {
-          if (!m[field]) continue;
-          const mark = el('span', `cmp-mark${m.q === SPD ? ' cmp-mark-end' : ''}`, m[field]);
-          mark.style.left = `${(m.q / SPD) * 100}%`;
-          mark.title = `${m.q === SPD ? '24:00' : clock(m.q)}: ${m[field]}`;
-          row.append(mark);
+      // The odometer readings and places for both diaries above the graph, as on the printout:
+      // A's in blue and B's in orange, side by side where they differ at the same time, and once,
+      // in black, where both have the same.
+      const same = (x, y) => x.trim().toLowerCase() === y.trim().toLowerCase();
+      const markRow = (field, label) => {
+        const at = new Map();
+        for (const [which, day] of [['a', dayA], ['b', dayB]]) {
+          if (!day) continue;
+          for (const m of day.marks) if (m[field]) at.set(m.q, { ...at.get(m.q), [which]: m[field] });
         }
-        return [el('span', `cmp-mark-label cmp-key-${which}`, label), row];
+        if (!at.size) return [];
+        const row = el('div', `cmp-marks cmp-marks-${field}`);
+        const put = (q, value, cls) => {
+          const mark = el('span', `cmp-mark ${cls}${q === SPD ? ' cmp-mark-end' : ''}`, value);
+          mark.style.left = `${(q / SPD) * 100}%`;
+          mark.title = `${q === SPD ? '24:00' : clock(q)}: ${value}`;
+          row.append(mark);
+        };
+        for (const [q, v] of [...at.entries()].sort((x, y) => x[0] - y[0])) {
+          if (v.a && v.b && same(v.a, v.b)) put(q, v.a, 'cmp-mark-both');
+          else if (v.a && v.b) { put(q, v.a, 'cmp-mark-a cmp-mark-left'); put(q, v.b, 'cmp-mark-b cmp-mark-right'); }
+          else put(q, v.a || v.b, v.a ? 'cmp-mark-a' : 'cmp-mark-b');
+        }
+        return [el('span', 'cmp-mark-label', label), row];
       };
-      body.append(...markRow(dayA, 'odometer', 'a', 'A odometer'), ...markRow(dayA, 'place', 'a', 'A place'),
-        rows, sheetGraph(da, db),
-        ...markRow(dayB, 'place', 'b', 'B place'), ...markRow(dayB, 'odometer', 'b', 'B odometer'));
+      body.append(...markRow('odometer', 'Odometer'), ...markRow('place', 'Place'), rows, sheetGraph(da, db));
       sheet.append(labels, body);
       if (!da || !db) sheet.append(el('p', 'cmp-note', `Only in ${da ? names.a : names.b}: the other diary has no sheet for this day.`));
       else if (!diffs.length) sheet.append(el('p', 'cmp-same', 'The same in both.'));
@@ -232,6 +242,17 @@
     }
     const clear = $('#cmp-clear');
     if (clear) clear.addEventListener('click', clearComparison);
+    // Prints just the comparison: the page's own printout (the diary sheets) is left out.
+    const print = $('#cmp-print');
+    if (print) print.addEventListener('click', () => {
+      const root = document.documentElement;
+      root.classList.add('printing-compare');
+      const done = () => { root.classList.remove('printing-compare'); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done);
+      window.print();
+      // Some phones don't say when printing is over; the print has its copy of the page by now.
+      setTimeout(done, 1000);
+    });
   }
   function clearComparison() {
     loaded.a = null;
