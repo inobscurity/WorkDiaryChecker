@@ -111,7 +111,7 @@
       const breach = new Set();
       for (let q = 0; q < SPD; q++) if (inBreach.has(base + q)) breach.add(q);
       days.set(start + p, {
-        page: p, slots: slots.slice(base, base + SPD), changes: changeList, marks, breach,
+        page: p, slots: slots.slice(base, base + SPD), pair: (s.pair || []).slice(base, base + SPD).map((v) => (v ? 1 : 0)), changes: changeList, marks, breach,
         breaches: breaches.filter((br) => br.slots.length && Math.floor(br.slots[0] / SPD) === p),
       });
     }
@@ -197,6 +197,66 @@
     const finish = () => {
       if (paint == null) return;
       paint = null;
+      save();
+      render();
+    };
+    svg.addEventListener('pointerup', finish);
+    svg.addEventListener('pointercancel', finish);
+  }
+
+  // A TWO-UP line: ticks every 15 minutes, the line where two-up driving is marked, and an
+  // upright bar where each stretch starts and ends.
+  function drawPair(svg, pair) {
+    svg.replaceChildren();
+    for (let q = 0; q <= SPD; q++) {
+      const len = q % 4 === 0 ? 9 : q % 2 === 0 ? 6 : 4;
+      svg.append(svgEl('line', { x1: q * 10, y1: 20 - len, x2: q * 10, y2: 20, class: 'cmp-grid' }));
+    }
+    for (let q = 0; q < SPD; q++) {
+      if (!pair[q]) continue;
+      svg.append(svgEl('line', { x1: q * 10, y1: 10, x2: q * 10 + 10, y2: 10, class: 'cmp-pair-pen' }));
+      if (!(q > 0 && pair[q - 1])) svg.append(svgEl('line', { x1: q * 10, y1: 2, x2: q * 10, y2: 18, class: 'cmp-pair-pen' }));
+      if (!(q < SPD - 1 && pair[q + 1])) svg.append(svgEl('line', { x1: q * 10 + 10, y1: 2, x2: q * 10 + 10, y2: 18, class: 'cmp-pair-pen' }));
+    }
+  }
+
+  function makePairDrawable(svg, n) {
+    let mark = null;
+    let last = null;
+    const qAt = (e) => {
+      const r = svg.getBoundingClientRect();
+      return Math.max(0, Math.min(SPD - 1, Math.floor(((e.clientX - r.left) / r.width) * SPD)));
+    };
+    const day = () => view[drawing] && view[drawing].days.get(n);
+    const set = (q0, q1) => {
+      const d = day();
+      const entries = drivers[drawing];
+      if (!Array.isArray(entries.pair)) entries.pair = new Array(entries.slots.length).fill(0);
+      for (let q = Math.min(q0, q1); q <= Math.max(q0, q1); q++) {
+        entries.pair[d.page * SPD + q] = mark;
+        d.pair[q] = mark;
+      }
+      drawPair(svg, d.pair);
+    };
+    svg.addEventListener('pointerdown', (e) => {
+      if (!day() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      const q = qAt(e);
+      mark = day().pair[q] ? 0 : 1;
+      last = q;
+      svg.setPointerCapture(e.pointerId);
+      set(q, q);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (mark == null) return;
+      const q = qAt(e);
+      if (q === last) return;
+      set(last, q);
+      last = q;
+    });
+    const finish = () => {
+      if (mark == null) return;
+      mark = null;
       save();
       render();
     };
@@ -306,8 +366,16 @@
     const total = (d) => (d ? hm(d.filter((v) => v === 'W').length) : '—');
     title.append(el('h3', null, dayText(n)), el('span', 'cmp-totals', `Work: ${SHORT.a} ${total(da)} · ${SHORT.b} ${total(db)}`));
     sheet.append(title);
+    // Every hour along the top, as on the main sheets.
     const labels = el('div', 'cmp-hours');
-    for (const h of [0, 6, 12, 18, 24]) labels.append(el('span', null, h === 0 || h === 24 ? 'Mid' : h === 12 ? 'Noon' : String(h % 12)));
+    for (let h = 0; h <= 24; h++) {
+      const t = el('span', h % 12 === 0 ? 'cmp-hour-word' : null, h === 0 || h === 24 ? 'Mid' : h === 12 ? 'Noon' : String(h % 12));
+      t.style.left = `${(h / 24) * 100}%`;
+      if (h % 3) t.classList.add('cmp-hour-odd');
+      if (h === 0) t.classList.add('cmp-hour-first');
+      if (h === 24) t.classList.add('cmp-hour-last');
+      labels.append(t);
+    }
     const body = el('div', 'cmp-body');
     const marks = el('div', 'cmp-marks-area');
     marks.append(...markRows(n));
@@ -322,6 +390,20 @@
     }
     drawGraph(svg, da, db, dayA && dayA.breach, dayB && dayB.breach);
     body.append(marks, rows, svg);
+    // The TWO-UP line for each driver, in their colour, as on the main sheets. The chosen
+    // driver's can be drawn: drag from an empty part to mark two-up driving, from a marked part
+    // to rub it out.
+    for (const [which, day] of [['a', dayA], ['b', dayB]]) {
+      if (!day) continue;
+      const strip = svgEl('svg', { viewBox: '0 0 960 20', preserveAspectRatio: 'none', class: `cmp-pair cmp-pair-${which}` });
+      drawPair(strip, day.pair);
+      if (which === drawing) {
+        strip.classList.add('cmp-pair-draw', `cmp-graph-draw-${which}`);
+        strip.setAttribute('aria-label', `Draw ${longName(which)}'s two-up driving for ${dayText(n)}`);
+        makePairDrawable(strip, n);
+      }
+      body.append(el('span', `cmp-pair-label cmp-mark-${which}`, `${SHORT[which]} TWO-UP`), strip);
+    }
     // The BREACH line for each driver, as on the main sheets: a red block under every 15 minutes
     // in breach.
     for (const [which, day] of [['a', dayA], ['b', dayB]]) {
