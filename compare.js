@@ -120,31 +120,39 @@
 
   // ---- The daily sheet ----
 
-  // Draws both drivers on one sheet's graph: a work row and a rest row, Driver 1's line just above
-  // Driver 2's, each in red where it's in breach, with the times they differ shaded.
-  function drawGraph(svg, a, b, breachA, breachB) {
+  // Each sheet is laid out like the main sheets (app.js buildSheet): the DAILY SHEET heading, the
+  // boxes for the date and names, and the 24-hour graph with its hour numbers, row names and total
+  // hours. Both drivers are on it: Driver 1's line in blue just above the middle of the WORK and
+  // REST rows, Driver 2's in orange just below, each with their own TWO-UP and BREACH lines.
+  const HOURS = ['Mid', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11',
+    'Noon', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'];
+  // Height of the WORK and REST rows in the line drawing (each row is 40 units).
+  const ROW = 40;
+  const LINE_Y = { a: 16, b: 24 };
+
+  // Total hours as on the main sheets: 12, 10.5, 7.25.
+  const hours = (slots) => { const h = (slots * SLOT_MIN) / 60; return Number.isInteger(h) ? String(h) : h.toFixed(2).replace(/0$/, ''); };
+
+  // Both drivers' lines over the WORK and REST rows, red where in breach, with the times they
+  // differ shaded.
+  function drawLines(svg, a, b, breachA, breachB) {
     svg.replaceChildren();
     for (let q = 0; q < SPD; q++) {
-      if (a && b && a[q] !== b[q]) svg.append(svgEl('rect', { x: q * 10, y: 0, width: 10, height: 120, class: 'cmp-diff' }));
+      if (a && b && a[q] !== b[q]) svg.append(svgEl('rect', { x: q * 10, y: 0, width: 10, height: ROW * 2, class: 'cmp-diff' }));
     }
-    svg.append(svgEl('line', { x1: 0, y1: 60, x2: 960, y2: 60, class: 'cmp-grid' }));
-    for (let h = 0; h <= 24; h++) svg.append(svgEl('line', { x1: h * 40, y1: 0, x2: h * 40, y2: 120, class: h % 6 ? 'cmp-grid' : 'cmp-grid cmp-grid-6' }));
-    const line = (slots, workY, restY, cls) => {
+    const line = (slots, breach, which) => {
       if (!slots) return;
+      const workY = LINE_Y[which];
+      const restY = ROW + LINE_Y[which];
       let d = '';
       for (let q = 0; q < SPD; q++) {
         const y = slots[q] === 'W' ? workY : restY;
         d += q === 0 ? `M0 ${y}` : `V${y}`;
         d += `H${(q + 1) * 10}`;
       }
-      svg.append(svgEl('path', { d, class: `cmp-line ${cls}` }));
-    };
-    line(b, 36, 96, 'cmp-b');
-    line(a, 24, 84, 'cmp-a');
-    // Work that breaks a limit in red, as on the main sheets, with the stroke up into it and
-    // down out of it.
-    const red = (slots, breach, workY, restY) => {
-      if (!slots || !breach) return;
+      svg.append(svgEl('path', { d, class: `cmp-line cmp-${which}` }));
+      if (!breach) return;
+      // Work that breaks a limit in red, as on the main sheets.
       for (let q = 0; q < SPD; q++) {
         if (slots[q] !== 'W' || !breach.has(q)) continue;
         svg.append(svgEl('line', { x1: q * 10, y1: workY, x2: q * 10 + 10, y2: workY, class: 'cmp-line cmp-breach' }));
@@ -152,166 +160,142 @@
         if (q < SPD - 1 && slots[q + 1] !== 'W') svg.append(svgEl('line', { x1: q * 10 + 10, y1: workY, x2: q * 10 + 10, y2: restY, class: 'cmp-line cmp-breach' }));
       }
     };
-    red(b, breachB, 36, 96);
-    red(a, breachA, 24, 84);
+    line(b, breachB, 'b');
+    line(a, breachA, 'a');
   }
 
-  // Tap or drag along the Work row or the Rest row to draw the chosen driver's line, as on the
-  // main sheets. The line redraws as you go; the checks run again when you let go.
-  function makeDrawable(svg, n) {
-    let paint = null;
-    let last = null;
-    const slotAt = (e) => {
-      const r = svg.getBoundingClientRect();
-      return { q: Math.max(0, Math.min(SPD - 1, Math.floor(((e.clientX - r.left) / r.width) * SPD))), row: e.clientY - r.top < r.height / 2 ? 'W' : 'R' };
-    };
-    const day = () => view[drawing] && view[drawing].days.get(n);
-    const set = (q0, q1) => {
-      const d = day();
-      const entries = drivers[drawing];
-      for (let q = Math.min(q0, q1); q <= Math.max(q0, q1); q++) {
-        entries.slots[d.page * SPD + q] = paint;
-        d.slots[q] = paint;
-      }
-      const other = drawing === 'a' ? 'b' : 'a';
-      const o = view[other] && view[other].days.get(n);
-      const mine = d.slots;
-      drawGraph(svg, drawing === 'a' ? mine : o && o.slots, drawing === 'b' ? mine : o && o.slots, null, null);
-    };
-    svg.addEventListener('pointerdown', (e) => {
-      if (!day() || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      e.preventDefault();
-      const at = slotAt(e);
-      paint = at.row;
-      last = at.q;
-      svg.setPointerCapture(e.pointerId);
-      set(at.q, at.q);
-    });
-    svg.addEventListener('pointermove', (e) => {
-      if (paint == null) return;
-      const at = slotAt(e);
-      if (at.q === last) return;
-      set(last, at.q);
-      last = at.q;
-    });
-    const finish = () => {
-      if (paint == null) return;
-      paint = null;
-      save();
-      render();
-    };
-    svg.addEventListener('pointerup', finish);
-    svg.addEventListener('pointercancel', finish);
-  }
-
-  // A TWO-UP line: ticks every 15 minutes, the line where two-up driving is marked, and an
+  // A TWO-UP row's boxes, as on the main sheets: the line where two-up driving is marked, with an
   // upright bar where each stretch starts and ends.
-  function drawPair(svg, pair) {
-    svg.replaceChildren();
-    for (let q = 0; q <= SPD; q++) {
-      const len = q % 4 === 0 ? 9 : q % 2 === 0 ? 6 : 4;
-      svg.append(svgEl('line', { x1: q * 10, y1: 20 - len, x2: q * 10, y2: 20, class: 'cmp-grid' }));
-    }
-    for (let q = 0; q < SPD; q++) {
-      if (!pair[q]) continue;
-      svg.append(svgEl('line', { x1: q * 10, y1: 10, x2: q * 10 + 10, y2: 10, class: 'cmp-pair-pen' }));
-      if (!(q > 0 && pair[q - 1])) svg.append(svgEl('line', { x1: q * 10, y1: 2, x2: q * 10, y2: 18, class: 'cmp-pair-pen' }));
-      if (!(q < SPD - 1 && pair[q + 1])) svg.append(svgEl('line', { x1: q * 10 + 10, y1: 2, x2: q * 10 + 10, y2: 18, class: 'cmp-pair-pen' }));
-    }
+  function showPair(cells, pair) {
+    cells.forEach((c, q) => {
+      const on = !!pair[q];
+      c.classList.toggle('on', on);
+      c.classList.toggle('t-start', on && !(q > 0 && pair[q - 1]));
+      c.classList.toggle('t-end', on && !(q < SPD - 1 && pair[q + 1]));
+    });
   }
 
-  function makePairDrawable(svg, n) {
-    let mark = null;
-    let last = null;
-    const qAt = (e) => {
-      const r = svg.getBoundingClientRect();
-      return Math.max(0, Math.min(SPD - 1, Math.floor(((e.clientX - r.left) / r.width) * SPD)));
+  // The odometer readings or places for both drivers, written upright on the line of each change
+  // as on the printout: Driver 1's in blue and Driver 2's in orange, side by side where they differ
+  // at the same time, and once, in black, where both have the same. Null when neither has any.
+  function markRow(n, field) {
+    const same = (x, y) => x.trim().toLowerCase() === y.trim().toLowerCase();
+    const at = new Map();
+    for (const which of WHO) {
+      const day = view[which] && view[which].days.get(n);
+      if (!day) continue;
+      for (const m of day.marks) if (m[field]) at.set(m.q, { ...at.get(m.q), [which]: m[field] });
+    }
+    if (!at.size) return null;
+    const row = el('div', `cmp-marks cmp-marks-${field}`);
+    const put = (q, value, cls) => {
+      const mark = el('span', `cmp-mark ${cls}${q === SPD ? ' cmp-mark-end' : ''}`, value);
+      mark.style.left = `${(q / SPD) * 100}%`;
+      mark.title = `${q === SPD ? '24:00' : clock(q)}: ${value}`;
+      row.append(mark);
     };
+    for (const [q, v] of [...at.entries()].sort((x, y) => x[0] - y[0])) {
+      if (v.a && v.b && same(v.a, v.b)) put(q, v.a, 'cmp-mark-both');
+      else if (v.a && v.b) { put(q, v.a, 'cmp-mark-a cmp-mark-left'); put(q, v.b, 'cmp-mark-b cmp-mark-right'); }
+      else put(q, v.a || v.b, v.a ? 'cmp-mark-a' : 'cmp-mark-b');
+    }
+    return row;
+  }
+
+  // Tap or drag on the sheet, as on the main sheets: along the WORK or REST row to draw the chosen
+  // driver's line (the row under the finger decides), and along their TWO-UP line to mark two-up
+  // driving (from an empty box it draws, from a marked box it rubs out). The sheet redraws as you
+  // go; the checks run again when you let go.
+  function attachDrawing(grid, n, rows, svg) {
+    let drag = null;
     const day = () => view[drawing] && view[drawing].days.get(n);
+    const slotAt = (x) => {
+      const first = rows.W[0].getBoundingClientRect();
+      const last = rows.W[SPD - 1].getBoundingClientRect();
+      return Math.max(0, Math.min(SPD - 1, Math.floor(((x - first.left) / (last.right - first.left)) * SPD)));
+    };
+    const rowAt = (y) => {
+      const w = rows.W[0].getBoundingClientRect();
+      const r = rows.R[0].getBoundingClientRect();
+      if (y >= w.top && y < w.bottom) return 'W';
+      if (y >= r.top && y < r.bottom) return 'R';
+      return null;
+    };
     const set = (q0, q1) => {
       const d = day();
       const entries = drivers[drawing];
-      if (!Array.isArray(entries.pair)) entries.pair = new Array(entries.slots.length).fill(0);
       for (let q = Math.min(q0, q1); q <= Math.max(q0, q1); q++) {
-        entries.pair[d.page * SPD + q] = mark;
-        d.pair[q] = mark;
+        if (drag.pair != null) {
+          if (!Array.isArray(entries.pair)) entries.pair = new Array(entries.slots.length).fill(0);
+          entries.pair[d.page * SPD + q] = drag.pair;
+          d.pair[q] = drag.pair;
+        } else {
+          entries.slots[d.page * SPD + q] = drag.row;
+          d.slots[q] = drag.row;
+        }
       }
-      drawPair(svg, d.pair);
+      if (drag.pair != null) showPair(rows[`T${drawing}`], d.pair);
+      else {
+        const other = view[drawing === 'a' ? 'b' : 'a'];
+        const o = other && other.days.get(n);
+        drawLines(svg, drawing === 'a' ? d.slots : o && o.slots, drawing === 'b' ? d.slots : o && o.slots, null, null);
+      }
     };
-    svg.addEventListener('pointerdown', (e) => {
-      if (!day() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    grid.addEventListener('pointerdown', (e) => {
+      const cell = e.target.closest('.cell');
+      if (!cell || !day() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const row = cell.dataset.row;
+      if (row === 'X' || (row === 'T' && cell.dataset.who !== drawing)) return;
       e.preventDefault();
-      const q = qAt(e);
-      mark = day().pair[q] ? 0 : 1;
-      last = q;
-      svg.setPointerCapture(e.pointerId);
+      const q = Number(cell.dataset.q);
+      drag = row === 'T' ? { last: q, pair: day().pair[q] ? 0 : 1 } : { last: q, row };
+      grid.setPointerCapture(e.pointerId);
       set(q, q);
     });
-    svg.addEventListener('pointermove', (e) => {
-      if (mark == null) return;
-      const q = qAt(e);
-      if (q === last) return;
-      set(last, q);
-      last = q;
+    grid.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const q = slotAt(e.clientX);
+      if (drag.pair == null) {
+        const row = rowAt(e.clientY);
+        if (row && row !== drag.row) { drag.row = row; set(q, q); drag.last = q; return; }
+      }
+      if (q === drag.last) return;
+      set(drag.last, q);
+      drag.last = q;
     });
     const finish = () => {
-      if (mark == null) return;
-      mark = null;
+      if (!drag) return;
+      drag = null;
       save();
       render();
     };
-    svg.addEventListener('pointerup', finish);
-    svg.addEventListener('pointercancel', finish);
+    grid.addEventListener('pointerup', finish);
+    grid.addEventListener('pointercancel', finish);
   }
 
-  // The odometer readings and places for both drivers above the graph, as on the printout:
-  // Driver 1's in blue and Driver 2's in orange, side by side where they differ at the same time,
-  // and once, in black, where both have the same.
-  function markRows(n) {
-    const same = (x, y) => x.trim().toLowerCase() === y.trim().toLowerCase();
-    const out = [];
-    for (const [field, label] of [['odometer', 'Odometer'], ['place', 'Place']]) {
-      const at = new Map();
-      for (const which of WHO) {
-        const day = view[which] && view[which].days.get(n);
-        if (!day) continue;
-        for (const m of day.marks) if (m[field]) at.set(m.q, { ...at.get(m.q), [which]: m[field] });
-      }
-      if (!at.size) continue;
-      const row = el('div', `cmp-marks cmp-marks-${field}`);
-      const put = (q, value, cls) => {
-        const mark = el('span', `cmp-mark ${cls}${q === SPD ? ' cmp-mark-end' : ''}`, value);
-        mark.style.left = `${(q / SPD) * 100}%`;
-        mark.title = `${q === SPD ? '24:00' : clock(q)}: ${value}`;
-        row.append(mark);
-      };
-      for (const [q, v] of [...at.entries()].sort((x, y) => x[0] - y[0])) {
-        if (v.a && v.b && same(v.a, v.b)) put(q, v.a, 'cmp-mark-both');
-        else if (v.a && v.b) { put(q, v.a, 'cmp-mark-a cmp-mark-left'); put(q, v.b, 'cmp-mark-b cmp-mark-right'); }
-        else put(q, v.a || v.b, v.a ? 'cmp-mark-a' : 'cmp-mark-b');
-      }
-      out.push(el('span', 'cmp-mark-label', label), row);
-    }
-    return out;
-  }
-
-  // The chosen driver's work/rest changes on a sheet, with the place and odometer at each, as in
-  // the main sheets' table. Typing keeps them straight away; the sheet's marks update when you
-  // leave the box.
+  // The chosen driver's rest and work changes on a sheet, with the place and odometer at each, as
+  // in the main sheets' table. Typing keeps them straight away; the marks above the graph update
+  // when you leave the box.
   function changesTable(n, refreshMarks) {
     const day = view[drawing] && view[drawing].days.get(n);
     const entries = drivers[drawing];
     if (!day) return null;
-    const wrap = el('div', `cmp-changes cmp-changes-${drawing}`);
-    wrap.append(el('h4', null, `${longName(drawing)}: places and odometer`));
-    if (!day.changes.length) {
-      wrap.append(el('p', 'cmp-muted', 'Changes appear here as you draw on the graph.'));
-      return wrap;
-    }
-    const table = el('table', 'cmp-changes-table');
+    const wrap = el('div', `changes cmp-changes cmp-changes-${drawing}`);
+    wrap.append(el('h3', null, `${longName(drawing)}: rest / work changes`));
+    const table = el('table');
     const head = el('tr');
-    for (const h of ['Time', 'Change', 'Place', 'Odometer']) head.append(el('th', null, h));
-    table.append(head);
+    for (const h of ['Time', 'Change', 'Location', 'Odometer']) head.append(el('th', null, h));
+    const thead = el('thead');
+    thead.append(head);
+    const body = el('tbody');
+    table.append(thead, body);
+    if (!day.changes.length) {
+      const tr = el('tr', 'empty');
+      const td = el('td', null, 'Changes appear here as you mark time on the graph.');
+      td.colSpan = 4;
+      tr.append(td);
+      body.append(tr);
+    }
     for (const [q, label] of day.changes) {
       const i = day.page * SPD + q;
       const tr = el('tr');
@@ -321,7 +305,7 @@
         const input = el('input', 'change-input');
         input.maxLength = field === 'location' ? 60 : 20;
         input.value = (entries.changes[i] && entries.changes[i][field]) || '';
-        input.setAttribute('aria-label', `${field === 'location' ? 'Place' : 'Odometer'} at ${q === SPD ? '24:00' : clock(q)}`);
+        input.setAttribute('aria-label', `${field === 'location' ? 'Location' : 'Odometer'} at ${q === SPD ? '24:00' : clock(q)}`);
         if (field === 'odometer') input.inputMode = 'numeric';
         input.addEventListener('input', () => {
           entries.changes[i] = { ...entries.changes[i], [field]: input.value };
@@ -334,7 +318,7 @@
         td.append(input);
         tr.append(td);
       }
-      table.append(tr);
+      body.append(tr);
     }
     const scroll = el('div', 'table-scroll');
     scroll.append(table);
@@ -357,91 +341,156 @@
   }
 
   function sheetFor(n) {
-    const dayA = view.a && view.a.days.get(n);
-    const dayB = view.b && view.b.days.get(n);
-    const da = dayA && dayA.slots;
-    const db = dayB && dayB.slots;
-    const sheet = el('section', 'cmp-sheet');
-    const title = el('div', 'cmp-sheet-head');
-    const total = (d) => (d ? hm(d.filter((v) => v === 'W').length) : '—');
-    title.append(el('h3', null, dayText(n)), el('span', 'cmp-totals', `Work: ${SHORT.a} ${total(da)} · ${SHORT.b} ${total(db)}`));
-    sheet.append(title);
-    // Every hour along the top, as on the main sheets.
-    const labels = el('div', 'cmp-hours');
-    for (let h = 0; h <= 24; h++) {
-      const t = el('span', h % 12 === 0 ? 'cmp-hour-word' : null, h === 0 || h === 24 ? 'Mid' : h === 12 ? 'Noon' : String(h % 12));
-      t.style.left = `${(h / 24) * 100}%`;
-      if (h % 3) t.classList.add('cmp-hour-odd');
-      if (h === 0) t.classList.add('cmp-hour-first');
-      if (h === 24) t.classList.add('cmp-hour-last');
-      labels.append(t);
+    const days = { a: view.a && view.a.days.get(n), b: view.b && view.b.days.get(n) };
+    const found = WHO.flatMap((which) => (days[which] ? days[which].breaches.map((br) => [which, br]) : []));
+    const sheet = el('article', `sheet cmp-sheet${found.length ? ' has-breach' : ''}`);
+    sheet.setAttribute('aria-label', `Daily sheet for both drivers, ${dayText(n)}`);
+    const head = el('div', 'sheet-head');
+    head.append(el('div', 'sheet-title', 'DAILY SHEET'), el('div', 'sheet-no', dayText(n)));
+    sheet.append(head);
+
+    // The boxes at the top of the page: the date, and each driver's name and work option.
+    const meta = el('div', 'sheet-meta');
+    const box = (label, value, cls) => {
+      const b = el('div', `meta-box${cls ? ` ${cls}` : ''}`);
+      b.append(el('span', 'meta-label', label), el('span', 'meta-value', value));
+      meta.append(b);
+    };
+    box('Date', new Date(n * 86400000).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }));
+    for (const which of WHO) {
+      const has = drivers[which] && String(drivers[which].driver || '').trim();
+      box(`${TITLE[which]}'s name`, has ? nameOf(which) : '—', `cmp-box-${which}`);
     }
-    const body = el('div', 'cmp-body');
-    const marks = el('div', 'cmp-marks-area');
-    marks.append(...markRows(n));
-    const rows = el('div', 'cmp-rows');
-    rows.append(el('span', null, 'Work'), el('span', null, 'Rest'));
-    const svg = svgEl('svg', { viewBox: '0 0 960 120', preserveAspectRatio: 'none', class: 'cmp-graph', role: 'img' });
-    const canDraw = !!(view[drawing] && view[drawing].days.get(n));
-    if (canDraw) {
-      svg.classList.add('cmp-graph-draw', `cmp-graph-draw-${drawing}`);
-      svg.setAttribute('aria-label', `Draw ${longName(drawing)}'s work and rest for ${dayText(n)}`);
-      makeDrawable(svg, n);
+    for (const which of WHO) box(`${TITLE[which]}'s work option`, view[which] ? view[which].under : '—', `cmp-box-${which}`);
+    sheet.append(meta);
+
+    // The 24-hour graph. Every box is placed on its own row and column of the grid.
+    const scroll = el('div', 'grid-scroll');
+    const grid = el('div', 'grid cmp-sheet-grid');
+    const heights = [];
+    const place = (node, row, col, span) => {
+      node.style.gridRow = String(row);
+      node.style.gridColumn = span ? `${col} / span ${span}` : String(col);
+      grid.append(node);
+      return node;
+    };
+    heights.push('24px');
+    place(el('div', 'corner'), 1, 1);
+    HOURS.forEach((label, h) => {
+      const cell = el('div', 'hour', label);
+      if (h === 23) cell.append(el('span', 'hour-end', 'Mid'));
+      place(cell, 1, 2 + h * 4, 4);
+    });
+    place(el('div', 'total-head', 'Total hours'), 1, 98);
+
+    // The odometer readings and places above the graph, as on the printout.
+    const markSlots = {};
+    for (const [field, label, height] of [['odometer', 'ODOMETER', 'auto'], ['place', 'PLACE', 'auto']]) {
+      const row = markRow(n, field);
+      if (!row) continue;
+      heights.push(height);
+      const r = heights.length;
+      place(el('div', 'row-label cmp-row-mark', label), r, 1);
+      markSlots[field] = place(row, r, 2, SPD);
     }
-    drawGraph(svg, da, db, dayA && dayA.breach, dayB && dayB.breach);
-    body.append(marks, rows, svg);
-    // The TWO-UP line for each driver, in their colour, as on the main sheets. The chosen
-    // driver's can be drawn: drag from an empty part to mark two-up driving, from a marked part
-    // to rub it out.
-    for (const [which, day] of [['a', dayA], ['b', dayB]]) {
-      if (!day) continue;
-      const strip = svgEl('svg', { viewBox: '0 0 960 20', preserveAspectRatio: 'none', class: `cmp-pair cmp-pair-${which}` });
-      drawPair(strip, day.pair);
-      if (which === drawing) {
-        strip.classList.add('cmp-pair-draw', `cmp-graph-draw-${which}`);
-        strip.setAttribute('aria-label', `Draw ${longName(which)}'s two-up driving for ${dayText(n)}`);
-        makePairDrawable(strip, n);
-      }
-      body.append(el('span', `cmp-pair-label cmp-mark-${which}`, `${SHORT[which]} TWO-UP`), strip);
-    }
-    // The BREACH line for each driver, as on the main sheets: a red block under every 15 minutes
-    // in breach.
-    for (const [which, day] of [['a', dayA], ['b', dayB]]) {
-      if (!day) continue;
-      const strip = svgEl('svg', { viewBox: '0 0 960 10', preserveAspectRatio: 'none', class: 'cmp-strip' });
+
+    const rows = {};
+    const totals = (r, cls, values) => {
+      const t = place(el('div', `total ${cls}`), r, 98);
+      for (const [which, v] of values) t.append(el('span', `cmp-total-${which}`, v));
+      return t;
+    };
+    const cellRow = (r, row, cls, label, labelCls, who) => {
+      place(el('div', `row-label row-${row}${labelCls ? ` ${labelCls}` : ''}`, label), r, 1);
+      const cells = [];
       for (let q = 0; q < SPD; q++) {
-        if (!day.breach.has(q) || (q > 0 && day.breach.has(q - 1))) continue;
-        let e = q;
-        while (e < SPD && day.breach.has(e)) e++;
-        strip.append(svgEl('rect', { x: q * 10, y: 0, width: (e - q) * 10, height: 10, class: 'cmp-strip-block' }));
+        const c = el('div', `cell row-${row}${q % 4 === 0 ? ' hour-start' : ''}${q % 4 === 2 ? ' half' : ''}${cls ? ` ${cls}` : ''}`);
+        c.dataset.row = row;
+        c.dataset.q = q;
+        if (who) c.dataset.who = who;
+        c.title = `${clock(q)}–${q === SPD - 1 ? '24:00' : clock(q + 1)}`;
+        cells.push(place(c, r, 2 + q));
       }
-      body.append(el('span', 'cmp-strip-label', `${SHORT[which]} BREACH`), strip);
+      return cells;
+    };
+    const count = (which, test) => (days[which] ? days[which].slots.filter(test).length : null);
+    const present = WHO.filter((which) => days[which]);
+    heights.push('40px', '40px');
+    const rW = heights.length - 1;
+    rows.W = cellRow(rW, 'W', null, 'WORK');
+    totals(rW, 'row-W', present.map((which) => [which, hours(count(which, (v) => v === 'W'))]));
+    rows.R = cellRow(rW + 1, 'R', null, 'REST');
+    totals(rW + 1, 'row-R', present.map((which) => [which, hours(count(which, (v) => v !== 'W'))]));
+    const svg = svgEl('svg', { viewBox: `0 0 960 ${ROW * 2}`, preserveAspectRatio: 'none', class: 'cmp-lines', 'aria-hidden': 'true' });
+    svg.style.gridRow = `${rW} / span 2`;
+    svg.style.gridColumn = `2 / span ${SPD}`;
+    grid.append(svg);
+    drawLines(svg, days.a && days.a.slots, days.b && days.b.slots, days.a && days.a.breach, days.b && days.b.breach);
+    for (const which of present) {
+      heights.push('28px');
+      const r = heights.length;
+      const label = el('span');
+      label.append(el('span', 'cmp-row-who', SHORT[which]), document.createTextNode('TWO-UP'));
+      const cells = cellRow(r, 'T', `cmp-T-${which}${which === drawing ? ' cmp-T-draw' : ''}`, null, `cmp-label-${which}`, which);
+      grid.querySelector(`.row-label.cmp-label-${which}`).append(label);
+      rows[`T${which}`] = cells;
+      showPair(cells, days[which].pair);
+      const paired = days[which].pair.filter(Boolean).length;
+      totals(r, 'row-T', [[which, paired ? hours(paired) : '']]);
     }
-    sheet.append(labels, body);
-    const found = [['a', dayA], ['b', dayB]].flatMap(([which, day]) => (day ? day.breaches.map((br) => [which, br]) : []));
-    if (found.length) {
-      const list = el('ul', 'cmp-breaches');
-      for (const [which, br] of found) {
-        const li = el('li');
-        li.append(el('span', `cmp-swatch cmp-swatch-${which}`), el('b', null, `${TITLE[which]} `),
-          el('span', `severity${br.severity ? ` sev-${br.severity}` : ''}`, view[which].severityLabel(br)),
-          el('strong', null, ` ${br.ruleLabel}: `), document.createTextNode(br.message));
-        list.append(li);
+    for (const which of present) {
+      heights.push('20px');
+      const r = heights.length;
+      const cells = cellRow(r, 'X', null, `${SHORT[which]} BREACH`);
+      cells.forEach((c, q) => c.classList.toggle('on', days[which].breach.has(q)));
+      const own = days[which].breaches.length;
+      totals(r, 'row-X', [[which, own ? String(own) : '']]);
+    }
+    grid.style.gridTemplateRows = heights.join(' ');
+    const canDraw = !!days[drawing];
+    grid.classList.toggle('cmp-sheet-draw', canDraw);
+    grid.classList.add(`cmp-sheet-draw-${drawing}`);
+    if (canDraw) attachDrawing(grid, n, rows, svg);
+    scroll.append(grid);
+    sheet.append(scroll);
+
+    // The chosen driver's changes, then how the two differ, then the breaches, as on the main sheets.
+    const refreshMarks = () => {
+      for (const field of ['odometer', 'place']) {
+        if (!markSlots[field]) { render(); return; }
+        const row = markRow(n, field);
+        if (!row) { render(); return; }
+        markSlots[field].replaceChildren(...row.childNodes);
       }
-      sheet.append(el('h4', 'cmp-breaches-title', `Breaches found on this sheet (${found.length})`), list);
-    }
-    if (da && db) {
-      const diffs = differences(da, db);
-      if (!diffs.length) sheet.append(el('p', 'cmp-same', 'Both drivers the same all day.'));
+    };
+    const table = changesTable(n, refreshMarks);
+    if (table) sheet.append(table);
+    const notes = el('div', 'sheet-notes cmp-notes');
+    if (!table) notes.append(el('p', 'cmp-note cmp-no-draw', `${longName(drawing)} has no sheet for this day: change their first sheet's date or number of sheets to draw here.`));
+    if (days.a && days.b) {
+      const diffs = differences(days.a.slots, days.b.slots);
+      if (!diffs.length) notes.append(el('p', 'cmp-same', 'Both drivers the same all day.'));
       else {
+        notes.append(el('h3', 'cmp-notes-title', 'Where the two differ (shaded)'));
         const list = el('ul', 'cmp-diffs');
         for (const t of diffs) list.append(el('li', null, t));
-        sheet.append(list);
+        notes.append(list);
       }
-    } else if (view.a && view.b) sheet.append(el('p', 'cmp-note', `Only ${longName(da ? 'a' : 'b')} has a sheet for this day.`));
-    const table = changesTable(n, () => marks.replaceChildren(...markRows(n)));
-    if (table) sheet.append(table);
-    else sheet.append(el('p', 'cmp-note cmp-no-draw', `${longName(drawing)} has no sheet for this day: change their first sheet's date or number of sheets to draw here.`));
+    } else if (view.a && view.b) notes.append(el('p', 'cmp-note', `Only ${longName(days.a ? 'a' : 'b')} has a sheet for this day.`));
+    if (notes.childNodes.length) sheet.append(notes);
+    const breaches = el('div', 'sheet-breaches');
+    if (found.length) {
+      const list = el('ul');
+      for (const [which, br] of found) {
+        const li = el('li', 'cmp-breach-item');
+        li.append(el('span', `cmp-swatch cmp-swatch-${which}`), el('b', null, `${TITLE[which]} `),
+          el('span', `severity${br.severity ? ` sev-${br.severity}` : ''}`, view[which].severityLabel(br)),
+          el('strong', null, `${br.ruleLabel}: `), document.createTextNode(br.message));
+        list.append(li);
+      }
+      breaches.append(el('h3', null, `Breaches found on this sheet (${found.length})`), list);
+    }
+    sheet.append(breaches);
     return sheet;
   }
 
