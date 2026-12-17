@@ -104,6 +104,35 @@ body {
 
 button, input, select { font: inherit; color: inherit; }
 
+/* ---- Navigation bar: jump to each section (it opens when you get there) ---- */
+
+html { scroll-padding-top: 64px; }
+.page-nav {
+  position: sticky; top: 0; z-index: 15; margin: -16px 0 16px;
+  background: var(--surface); border-bottom: 1px solid var(--paper-edge);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.page-nav .wrap {
+  display: flex; gap: 6px; overflow-x: auto; padding-top: 8px; padding-bottom: 8px;
+  scrollbar-width: thin; -webkit-overflow-scrolling: touch;
+}
+.page-nav a {
+  flex: none; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--diary);
+  color: var(--diary); background: var(--surface); font-weight: 600; font-size: 0.9rem;
+  text-decoration: none; white-space: nowrap;
+}
+.page-nav a:hover { background: var(--diary-light); }
+.page-nav a:focus-visible { outline: 2px solid var(--diary); outline-offset: 2px; }
+@media print { .page-nav { display: none !important; } }
+
+/* The daily sheets fold away under a heading box of their own; the sheets keep the full width. */
+.sheets-fold { margin: 16px 0; }
+.sheets-fold > summary {
+  padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px;
+}
+.sheets-fold[open] > summary { margin-bottom: 12px; }
+.planner > summary + .planner-head { margin-top: 4px; }
+
 /* ---- Test version banner ---- */
 
 .test-banner {

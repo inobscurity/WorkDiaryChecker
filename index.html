@@ -31,6 +31,20 @@
     </div>
   </header>
 
+  <nav class="page-nav" aria-label="Sections of the page">
+    <div class="wrap">
+      <a href="#summary">Summary</a>
+      <a href="#earlier">Work before</a>
+      <a href="#how-to">How to enter time</a>
+      <a href="#sheets-section">Sheets</a>
+      <a href="#planner">Next limits</a>
+      <a href="#next-rests">Next rest breaks</a>
+      <a href="#limits">Work and rest limits</a>
+      <a href="#ach">Accreditation hours</a>
+      <a href="#two-drivers">Two drivers</a>
+    </div>
+  </nav>
+
   <div class="wrap">
     <section class="controls" aria-label="Diary details">
       <label class="field field-wide">
@@ -89,7 +103,7 @@
 
     <section id="summary" class="summary" aria-live="polite"></section>
 
-    <details class="fold how-to">
+    <details class="fold how-to" id="how-to">
       <summary><h2>How to enter time</h2></summary>
       <p class="hint">Each sheet starts as rest all day. Drag your finger or mouse
       along the top <b>WORK</b> line to change that time to work, and along the <b>REST</b> line to change it
@@ -102,11 +116,14 @@
       the selected work option show in red.</p>
     </details>
 
-    <main id="sheets"></main>
+    <details class="fold sheets-fold" id="sheets-section">
+      <summary><h2>Work diary sheets</h2></summary>
+      <main id="sheets"></main>
+    </details>
 
-    <section id="planner" class="planner" aria-labelledby="planner-title">
+    <details id="planner" class="fold planner">
+      <summary><h2 id="planner-title">Your next limits</h2></summary>
       <div class="planner-head">
-        <h2 id="planner-title">Your next limits</h2>
         <div class="planner-from" role="group" aria-label="Plan from">
           <span class="from-label">Plan from</span>
           <button type="button" id="plan-now" class="from-now" aria-pressed="true">Time now</button>
@@ -127,10 +144,10 @@
         Your entries before the start time are kept.
         A break of the length shown resets that limit. Plan your rest before you reach it, and stop
         sooner if you feel tired.</p>
-    </section>
+    </details>
 
-    <section id="next-rests" class="planner next-rests" aria-labelledby="next-rests-title">
-      <h2 id="next-rests-title">Your next rest breaks</h2>
+    <details id="next-rests" class="fold planner next-rests">
+      <summary><h2 id="next-rests-title">Your next rest breaks</h2></summary>
       <p id="next-rests-lead" class="planner-lead"></p>
       <ol id="next-rests-list" class="planner-list"></ol>
       <p class="planner-note">For the rules of 24 hours and longer, including the 7, 14 and 28 day
@@ -140,10 +157,10 @@
         than one rest in its period, the time is for the next one with the others straight after.
         Shorter limits, in <b>Your next limits</b>, will usually stop you sooner. Plan your rest
         well before these times.</p>
-    </section>
+    </details>
     <div id="print-sheets" class="print-sheets" aria-hidden="true"></div>
 
-    <details class="limits">
+    <details class="limits" id="limits">
       <summary>Work and rest limits for <span id="limits-name"></span></summary>
       <p class="source">Source: <span id="limits-source"></span>.</p>
       <p id="caution-two-up" class="caution" hidden>
@@ -229,7 +246,7 @@
       </ul>
     </details>
 
-    <details class="fold ach">
+    <details class="fold ach" id="ach">
       <summary><h2>Your accreditation hours (ACH or AFM)</h2></summary>
       <p class="ach-lead">Since 1 August 2026, new fatigue accreditations use <b>Alternative Compliance
         Hours</b> (ACH). The work and rest limits are in the table of hours on the operator's
@@ -251,7 +268,7 @@
       </div>
     </details>
 
-    <details class="fold cmp">
+    <details class="fold cmp" id="two-drivers">
       <summary><h2>Two drivers</h2></summary>
       <p class="ach-lead">Draw two drivers' work diaries, or load them from files made with <b>Export</b>, to
         see how their work lines up. Both go on the same daily sheets: Driver 1 in blue and Driver 2

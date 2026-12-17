@@ -535,6 +535,7 @@
     box.hidden = !text;
   }
 
+  const OPEN_SHEETS_KEY = `${STORAGE_KEY}-open-sheets`;
   async function importFile(file) {
     if (!file) return;
     const fail = () => ioStatus(`"${file.name}" isn't a Work Diary Checker export, so nothing was changed.`, 'bad');
@@ -552,6 +553,8 @@
     yes.addEventListener('click', () => {
       state = entries;
       save();
+      // Open the sheets once the page has reloaded with the file's entries.
+      try { sessionStorage.setItem(OPEN_SHEETS_KEY, '1'); } catch (e) { /* the sheets stay folded */ }
       location.reload();
     });
     const cancel = el('button', 'io-no', 'Cancel');
@@ -1619,6 +1622,7 @@
     state.example = true;
     clearEarlierBoxes();
     update(true);
+    $('#sheets-section').open = true;
   }
 
   // ---- Rendering ----------------------------------------------------------------------------
@@ -2052,6 +2056,8 @@
     selectedKey = b ? breachKey(b) : null;
     applySelection();
     if (b && reveal) {
+      // The sheets fold away; open them to show the breach.
+      $('#sheets-section').open = true;
       // A breach entirely before the sheets has no blocks of its own; show the first sheet.
       const i = b.slots.length ? b.slots[0] : FIRST * SLOTS_PER_DAY;
       const cell = sheets[Math.floor(i / SLOTS_PER_DAY)].cells.X[i % SLOTS_PER_DAY];
@@ -2613,8 +2619,30 @@
 
   // The fold-away sections always start closed, including when the phone brings the page back
   // from memory (e.g. going back to it) with them left open.
-  const closeFolds = () => document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
+  const closeFolds = () => {
+    document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
+    // Just after loading an export, show its sheets.
+    try {
+      if (sessionStorage.getItem(OPEN_SHEETS_KEY)) {
+        sessionStorage.removeItem(OPEN_SHEETS_KEY);
+        $('#sheets-section').open = true;
+      }
+    } catch (e) { /* no storage: everything starts folded */ }
+  };
   window.addEventListener('pageshow', closeFolds);
+
+  // The navigation bar: each link opens its section (if it folds away) and scrolls to it.
+  document.querySelectorAll('.page-nav a').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      const target = document.querySelector(link.getAttribute('href'));
+      if (!target) return;
+      e.preventDefault();
+      const fold = target.matches('details') ? target : target.querySelector(':scope > details');
+      if (fold) fold.open = true;
+      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    });
+  });
 
   // "Your accreditation hours": the ACH table of hours. Each box changes the ACH limits straight
   // away; a box left empty sets no limit for that row.
