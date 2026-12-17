@@ -201,13 +201,21 @@
       if (input) input.addEventListener('change', () => pick(which, input.files[0]));
     }
     const clear = $('#cmp-clear');
-    if (clear) clear.addEventListener('click', () => {
-      loaded.a = null;
-      loaded.b = null;
-      for (const which of ['a', 'b']) { $(`#cmp-file-${which}`).value = ''; $(`#cmp-msg-${which}`).textContent = ''; }
-      render();
-    });
+    if (clear) clear.addEventListener('click', clearComparison);
   }
+  function clearComparison() {
+    loaded.a = null;
+    loaded.b = null;
+    for (const which of ['a', 'b']) {
+      const input = $(`#cmp-file-${which}`);
+      const msg = $(`#cmp-msg-${which}`);
+      if (input) input.value = '';
+      if (msg) msg.textContent = '';
+    }
+    render();
+  }
+  // Clear all on the page clears the comparison too.
+  window.clearComparison = clearComparison;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();

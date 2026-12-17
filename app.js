@@ -703,8 +703,9 @@
     confirmButton($('#example'), 'Replace entries?', () => state.slots.includes('W'), loadExample);
     confirmButton($('#clear'), 'Tap again to clear', () => true, () => {
       // Back to a fresh start: today as the first sheet, the time now for the plan, no day
-      // before, no driver details, empty sheets, and the fold-away sections closed.
+      // before, no driver details, empty sheets, no comparison, and the fold-away sections closed.
       document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
+      if (window.clearComparison) window.clearComparison();
       const fresh = defaultState();
       state.driver = '';
       state.licence = '';
