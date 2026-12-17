@@ -48,7 +48,7 @@ jobs:
         run: |
           files="index.html styles.css rules.js app.js sw.js manifest.webmanifest icons"
           # Files that one branch may have before the other (e.g. new in the test version first).
-          optional="theme.js"
+          optional="theme.js compare.js"
           copy() {
             (cd "$1" && cp -r $files "$2" && for f in $optional; do if [ -e "$f" ]; then cp -r "$f" "$2"; fi; done)
           }
