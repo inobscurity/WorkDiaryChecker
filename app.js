@@ -534,7 +534,6 @@
     box.hidden = !text;
   }
 
-  const OPEN_SHEETS_KEY = `${STORAGE_KEY}-open-sheets`;
   async function importFile(file) {
     if (!file) return;
     const fail = () => ioStatus(`"${file.name}" isn't a Work Diary Checker export, so nothing was changed.`, 'bad');
@@ -552,8 +551,6 @@
     yes.addEventListener('click', () => {
       state = entries;
       save();
-      // Open the sheets once the page has reloaded with the file's entries.
-      try { sessionStorage.setItem(OPEN_SHEETS_KEY, '1'); } catch (e) { /* the sheets stay folded */ }
       location.reload();
     });
     const cancel = el('button', 'io-no', 'Cancel');
@@ -705,8 +702,8 @@
     confirmButton($('#example'), 'Replace entries?', () => state.slots.includes('W'), loadExample);
     confirmButton($('#clear'), 'Tap again to clear', () => true, () => {
       // Back to a fresh start: today as the first sheet, the time now for the plan, no day
-      // before, no driver details, empty sheets, no comparison, and the fold-away sections closed.
-      document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
+      // before, no driver details, empty sheets, no comparison, and the sections as on opening.
+      resetFolds();
       if (window.clearComparison) window.clearComparison();
       const fresh = defaultState();
       state.driver = '';
@@ -2618,17 +2615,12 @@
 
   // The fold-away sections always start closed, including when the phone brings the page back
   // from memory (e.g. going back to it) with them left open.
-  const closeFolds = () => {
+  // On opening, only the work diary sheets are open; every other section is folded away.
+  function resetFolds() {
     document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
-    // Just after loading an export, show its sheets.
-    try {
-      if (sessionStorage.getItem(OPEN_SHEETS_KEY)) {
-        sessionStorage.removeItem(OPEN_SHEETS_KEY);
-        $('#sheets-section').open = true;
-      }
-    } catch (e) { /* no storage: everything starts folded */ }
-  };
-  window.addEventListener('pageshow', closeFolds);
+    $('#sheets-section').open = true;
+  }
+  window.addEventListener('pageshow', resetFolds);
 
   // The navigation bar: each link opens its section (if it folds away) and scrolls to it.
   document.querySelectorAll('.page-nav a').forEach((link) => {

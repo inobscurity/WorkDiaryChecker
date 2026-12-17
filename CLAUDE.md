@@ -54,8 +54,8 @@ category. It runs in the browser; entries stay on the device and nothing is sent
 - **Sample data only.** No real driver data in the repo.
 - **Never ask for or paste passwords or keys in chat.** Secrets go in GitHub's or the host's own
   settings.
-- Sections that fold away always start closed when the page opens, and **Clear all** closes them
-  again. The summary box stays near the top.
+- When the page opens, **only the work diary sheets are open**; every other section that folds
+  away starts closed. **Clear all** puts them back that way. The summary box stays near the top.
 - The work line prints red where it is in breach.
 - Keep the old `fleet-apps` branch until the owner says to delete it.
 - Australian English. Explain things plainly; the owner isn't a developer and often works from a
