@@ -132,21 +132,13 @@
 
     const first = Math.min(a.first, b.first);
     const last = Math.max(a.last, b.last);
-    let diffDays = 0;
-    let diffSlots = 0;
-    let workA = 0;
-    let workB = 0;
     const sheets = [];
     for (let n = first; n <= last; n++) {
       const da = a.days.get(n) || null;
       const db = b.days.get(n) || null;
       const wa = da ? da.filter((v) => v === 'W').length : 0;
       const wb = db ? db.filter((v) => v === 'W').length : 0;
-      workA += wa;
-      workB += wb;
       const diffs = da && db ? differences(da, db) : [];
-      const slotsDiff = da && db ? da.filter((v, q) => v !== db[q]).length : 0;
-      if (slotsDiff) { diffDays++; diffSlots += slotsDiff; }
       const sheet = el('section', 'cmp-sheet');
       const title = el('div', 'cmp-sheet-head');
       title.append(el('h3', null, dayText(n)), el('span', 'cmp-totals', `Work: A ${da ? hm(wa) : '—'} · B ${db ? hm(wb) : '—'}`));
@@ -167,12 +159,7 @@
       }
       sheets.push(sheet);
     }
-    const sum = el('div', `summary ${diffSlots ? 'bad' : 'good'} cmp-summary`);
-    sum.append(el('p', 'summary-title', diffSlots
-      ? `They differ by ${hm(diffSlots)} on ${diffDays} day${diffDays === 1 ? '' : 's'}`
-      : 'The two diaries are the same on every day they share'));
-    sum.append(el('p', 'facts', `Total work: ${names.a} ${hm(workA)}, ${names.b} ${hm(workB)}. Shaded times on the sheets are where they differ.`));
-    out.append(sum, ...sheets);
+    out.append(...sheets);
   }
 
   function pick(which, file) {
