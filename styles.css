@@ -172,8 +172,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
 .cmp-sheet-head h3 { margin: 0; font-size: 1rem; }
 .cmp-totals { color: var(--muted); font-size: 0.88rem; }
-.cmp-hours { display: flex; justify-content: space-between; margin: 6px 0 2px 44px; color: var(--muted); font-size: 0.75rem; }
-.cmp-body { display: grid; grid-template-columns: 44px minmax(0, 1fr); }
+.cmp-hours { display: flex; justify-content: space-between; margin: 6px 0 2px 60px; color: var(--muted); font-size: 0.75rem; }
+.cmp-body { display: grid; grid-template-columns: 60px minmax(0, 1fr); }
 .cmp-rows { display: grid; grid-template-rows: 1fr 1fr; align-items: center; font-size: 0.8rem; color: var(--muted); }
 .cmp-graph { display: block; width: 100%; height: 90px; background: var(--surface); border: 1px solid var(--grid-hour); }
 .cmp-grid { stroke: var(--grid-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -182,6 +182,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-line { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
 .cmp-line.cmp-a { stroke: var(--cmp-a); }
 .cmp-line.cmp-b { stroke: var(--cmp-b); }
+.cmp-mark-label { display: flex; align-items: center; font-size: 0.72rem; line-height: 1.1; color: var(--muted); padding-right: 4px; }
+.cmp-marks { position: relative; border-left: 1px solid var(--grid-hour); border-right: 1px solid var(--grid-hour); background: var(--surface); }
+.cmp-marks-odometer { height: 64px; }
+.cmp-marks-place { height: 132px; }
+.cmp-marks-a { border-top: 1px solid var(--grid-hour); }
+.cmp-marks-b { border-bottom: 1px solid var(--grid-hour); }
+/* Written upright on the line of the change, reading from the bottom up, as on the printout. */
+.cmp-mark {
+  position: absolute; bottom: 2px; max-height: calc(100% - 4px); overflow: hidden;
+  writing-mode: vertical-rl; transform: translateX(-50%) rotate(180deg); white-space: nowrap;
+  font-size: 0.78rem; line-height: 1.15; background: var(--surface); padding: 1px 0;
+}
+.cmp-mark-end { transform: translateX(-100%) rotate(180deg); }
+.cmp-marks-a .cmp-mark { color: var(--cmp-a); }
+.cmp-marks-b .cmp-mark { color: var(--cmp-b); }
 .cmp-diffs { margin: 8px 0 0; padding-left: 20px; font-size: 0.88rem; }
 .cmp-same, .cmp-note { margin: 8px 0 0; color: var(--muted); font-size: 0.88rem; }
 @media (max-width: 560px) {

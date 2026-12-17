@@ -45,8 +45,34 @@
     const from = firstPage && s.showDayBefore === true ? 0 : firstPage;
     const to = Math.min(total, firstPage + 3 + extra);
     const start = dayNo(s.startDate) - firstPage;
+    // The places and odometer readings, as the printout shows them: only at a work/rest change
+    // (entries left behind after the graph was edited aren't shown), and where work runs up to
+    // midnight, at 24:00 on that day's sheet rather than at 00:00 on the next.
+    const changes = s.changes && typeof s.changes === 'object' ? s.changes : {};
+    const clean = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+    const end = to * SPD;
+    const endsAtMidnight = (p) => { const next = (p + 1) * SPD; return slots[next - 1] === 'W' && (next >= end || slots[next] !== 'W'); };
+    const marksOn = (p) => {
+      const marks = [];
+      const base = p * SPD;
+      const midnightBefore = p > 0 && endsAtMidnight(p - 1);
+      for (let q = midnightBefore ? 1 : 0; q <= SPD; q++) {
+        if (q === SPD && !endsAtMidnight(p)) break;
+        if (q < SPD) {
+          const i = base + q;
+          const prev = i > 0 ? slots[i - 1] : null;
+          if (slots[i] === prev) continue;
+        }
+        const c = changes[base + q];
+        if (!c || typeof c !== 'object') continue;
+        const place = clean(c.location, 60);
+        const odometer = clean(c.odometer, 20);
+        if (place || odometer) marks.push({ q, place, odometer });
+      }
+      return marks;
+    };
     const days = new Map();
-    for (let p = from; p < to; p++) days.set(start + p, slots.slice(p * SPD, (p + 1) * SPD));
+    for (let p = from; p < to; p++) days.set(start + p, { slots: slots.slice(p * SPD, (p + 1) * SPD), marks: marksOn(p) });
     const name = String(s.driver || '').trim().slice(0, 60) || fileName.replace(/\.json$/i, '').slice(0, 60);
     const ruleset = s.ruleset === 'standard-bus-two-up' ? 'standard-two-up' : s.ruleset;
     const out = { name, ruleset, days, first: start + from, last: start + to - 1, check: null };
@@ -134,8 +160,10 @@
     const last = Math.max(a.last, b.last);
     const sheets = [];
     for (let n = first; n <= last; n++) {
-      const da = a.days.get(n) || null;
-      const db = b.days.get(n) || null;
+      const dayA = a.days.get(n) || null;
+      const dayB = b.days.get(n) || null;
+      const da = dayA && dayA.slots;
+      const db = dayB && dayB.slots;
       const wa = da ? da.filter((v) => v === 'W').length : 0;
       const wb = db ? db.filter((v) => v === 'W').length : 0;
       const diffs = da && db ? differences(da, db) : [];
@@ -148,7 +176,22 @@
       const body = el('div', 'cmp-body');
       const rows = el('div', 'cmp-rows');
       rows.append(el('span', null, 'Work'), el('span', null, 'Rest'));
-      body.append(rows, sheetGraph(da, db));
+      // Diary A's odometer and places above the graph, Diary B's below, as on the printout.
+      const markRow = (day, field, which, label) => {
+        if (!day || !day.marks.some((m) => m[field])) return [];
+        const row = el('div', `cmp-marks cmp-marks-${field} cmp-marks-${which}`);
+        for (const m of day.marks) {
+          if (!m[field]) continue;
+          const mark = el('span', `cmp-mark${m.q === SPD ? ' cmp-mark-end' : ''}`, m[field]);
+          mark.style.left = `${(m.q / SPD) * 100}%`;
+          mark.title = `${m.q === SPD ? '24:00' : clock(m.q)}: ${m[field]}`;
+          row.append(mark);
+        }
+        return [el('span', `cmp-mark-label cmp-key-${which}`, label), row];
+      };
+      body.append(...markRow(dayA, 'odometer', 'a', 'A odometer'), ...markRow(dayA, 'place', 'a', 'A place'),
+        rows, sheetGraph(da, db),
+        ...markRow(dayB, 'place', 'b', 'B place'), ...markRow(dayB, 'odometer', 'b', 'B odometer'));
       sheet.append(labels, body);
       if (!da || !db) sheet.append(el('p', 'cmp-note', `Only in ${da ? names.a : names.b}: the other diary has no sheet for this day.`));
       else if (!diffs.length) sheet.append(el('p', 'cmp-same', 'The same in both.'));
