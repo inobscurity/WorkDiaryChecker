@@ -2633,6 +2633,12 @@
   // The navigation bar: each link opens its section (if it folds away) and scrolls to it.
   document.querySelectorAll('.page-nav a').forEach((link) => {
     link.addEventListener('click', (e) => {
+      const smoothTop = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (link.getAttribute('href') === '#top') {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: smoothTop ? 'smooth' : 'auto' });
+        return;
+      }
       const target = document.querySelector(link.getAttribute('href'));
       if (!target) return;
       e.preventDefault();
