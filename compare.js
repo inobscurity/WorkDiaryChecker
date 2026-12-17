@@ -599,14 +599,18 @@
       if (!panel) continue;
       const input = $(`#cmp-file-${which}`);
       input.addEventListener('change', () => pick(which, input.files[0]));
-      // A new driver starts with blank sheets on the other driver's dates, so they line up.
+      // Blank sheets start for both drivers at once (any driver who has none yet), on the same
+      // dates: the other driver's dates if they already have sheets, so they line up.
       panel.querySelector('.cmp-blank').addEventListener('click', () => {
-        const entries = window.blankEntries();
         const other = drivers[which === 'a' ? 'b' : 'a'];
-        if (other) { entries.startDate = other.startDate; entries.extraSheets = other.extraSheets; }
-        drivers[which] = entries;
+        for (const w of WHO) {
+          if (drivers[w]) continue;
+          const entries = window.blankEntries();
+          if (other) { entries.startDate = other.startDate; entries.extraSheets = other.extraSheets; }
+          drivers[w] = entries;
+          $(`#cmp-msg-${w}`).textContent = '';
+        }
         drawing = which;
-        $(`#cmp-msg-${which}`).textContent = '';
         save();
         render();
       });
