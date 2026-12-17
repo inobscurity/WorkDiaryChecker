@@ -560,6 +560,9 @@
   const fileName = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'driver';
 
   // A file chosen for a driver: a normal export fills that driver; a "both drivers" file fills both.
+  // Loads a file: under a driver ('a' or 'b'), a normal export fills that driver and a
+  // both-drivers file fills both; with 'both' (the Load both drivers button) only a
+  // both-drivers file is taken.
   function pick(which, file) {
     const msg = $(`#cmp-msg-${which}`);
     msg.textContent = '';
@@ -578,6 +581,7 @@
         drawing = a ? 'a' : 'b';
         msg.textContent = `Loaded both drivers from ${file.name}`;
       } else if (data && data.app === EXPORT_APP && data.entries && typeof data.entries === 'object') {
+        if (which === 'both') { msg.textContent = 'This file has one driver in it. Load it with Load an export under Driver 1 or Driver 2.'; $('#cmp-file-both').value = ''; return; }
         const entries = cleaned(data.entries);
         if (!entries) { msg.textContent = "This export couldn't be read: it may be from a newer or damaged copy of the checker."; return; }
         drivers[which] = entries;
@@ -657,7 +661,24 @@
       if (!drivers.a || !drivers.b) return;
       download({ app: EXPORT_APP, kind: BOTH_KIND, format: 1, exported: new Date().toISOString(), drivers: { a: drivers.a, b: drivers.b } },
         `two-drivers-${fileName(nameOf('a'))}-${fileName(nameOf('b'))}-${drivers.a.startDate}.json`);
-      $('#cmp-msg-both').textContent = 'Saved both drivers in one file. Load it under Driver 1 or Driver 2 to bring both back.';
+      $('#cmp-msg-both').textContent = 'Saved both drivers in one file. Use Load both drivers from one file to bring both back.';
+    });
+    // Load both drivers from one file made with Export both. It replaces both drivers, so when
+    // either has sheets it asks for a second tap first.
+    const loadBoth = $('#cmp-load-both');
+    const bothInput = $('#cmp-file-both');
+    const LOAD_BOTH = 'Load both drivers from one file';
+    bothInput.addEventListener('change', () => pick('both', bothInput.files[0]));
+    loadBoth.addEventListener('click', () => {
+      if ((drivers.a || drivers.b) && loadBoth.dataset.armed !== '1') {
+        loadBoth.dataset.armed = '1';
+        loadBoth.textContent = 'Tap again: replaces both drivers';
+        setTimeout(() => { loadBoth.dataset.armed = ''; loadBoth.textContent = LOAD_BOTH; }, 3000);
+        return;
+      }
+      loadBoth.dataset.armed = '';
+      loadBoth.textContent = LOAD_BOTH;
+      bothInput.click();
     });
     $('#cmp-clear').addEventListener('click', () => {
       const button = $('#cmp-clear');
