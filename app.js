@@ -2582,6 +2582,27 @@
     }));
   }
 
+  // For "Compare two exports" (compare.js): checks an export's entries exactly as this page would
+  // if they were imported, including its own accreditation hours, personal use and the work
+  // before its sheets, then puts this page's own entries back. Returns null if they can't be read.
+  window.checkExport = (entries) => {
+    const other = fromSaved(cleanSaved({ ...entries, dateChosen: true }));
+    if (!other) return null;
+    const keep = { state, personal };
+    try {
+      state = other;
+      state.ach = cleanAch(state.ach);
+      setAch(state.ach);
+      const checked = checkWithPersonalUse(recordSlots(), { fmtTime, prior: priorSlots(), history: historyOpts(), ...priorOpts(), segments: optionSegments() });
+      for (const v of Object.values(personal.byPage)) if (!v.ok) checked.notes.push(v.text);
+      return { entries: other, result: checked, under: underText(), from: firstCounted(), to: recordEnd() / SLOTS_PER_DAY, severityLabel };
+    } finally {
+      state = keep.state;
+      personal = keep.personal;
+      setAch(state.ach);
+    }
+  };
+
   // Installed as an app, the page keeps working offline. Not available when opened as a file.
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
