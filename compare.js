@@ -29,22 +29,23 @@
   const clock = (slot) => { const m = slot * SLOT_MIN; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
   const hm = (slots) => { const m = slots * SLOT_MIN; const h = Math.floor(m / 60); return h && m % 60 ? `${h}h ${m % 60}m` : h ? `${h}h` : `${m % 60}m`; };
 
-  // An export, read into { name, ruleset, days: Map(dayNo -> 96 slots), first, last, check }.
-  // Only the sheets in use count: the day before when it's shown, the three sheets and any extra.
+  // An export, read into { name, days: Map(dayNo -> { slots, marks, breach, breaches }), first,
+  // last, check, under }. It is checked by the main checker itself (app.js), exactly as it would
+  // be if it were imported: its own work options, accreditation hours, personal use and work
+  // before its sheets. Only the sheets in use are shown: the day before when it's shown, the
+  // three sheets and any extra.
   function readExport(text, fileName) {
     let file;
     try { file = JSON.parse(text); } catch (e) { throw new Error("This isn't an export file (it couldn't be read)."); }
-    const s = file && file.app === EXPORT_APP ? file.entries : null;
-    if (!s || !Array.isArray(s.slots) || !s.slots.length || s.slots.length % SPD) throw new Error("This isn't an export from the Work Diary Checker.");
-    if (typeof s.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) throw new Error('This export has no date for its first sheet.');
-    const slots = s.slots.map((v) => (v === 'W' ? 'W' : 'R'));
-    const total = slots.length / SPD;
-    // Exports from before the day-before sheet held three days, starting with the first sheet.
-    const firstPage = total === 3 ? 0 : 1;
-    const extra = Number.isInteger(s.extraSheets) && s.extraSheets > 0 ? s.extraSheets : 0;
-    const from = firstPage && s.showDayBefore === true ? 0 : firstPage;
-    const to = Math.min(total, firstPage + 3 + extra);
-    const start = dayNo(s.startDate) - firstPage;
+    if (!file || file.app !== EXPORT_APP || !file.entries || typeof file.entries !== 'object') throw new Error("This isn't an export from the Work Diary Checker.");
+    const checked = window.checkExport ? window.checkExport(file.entries) : null;
+    if (!checked) throw new Error("This export couldn't be read: it may be from a newer or damaged copy of the checker.");
+    const s = checked.entries;
+    const slots = s.slots;
+    const from = checked.from;
+    const to = checked.to;
+    // Page 1 is the first sheet; page 0 the day before it.
+    const start = dayNo(s.startDate) - 1;
     // The places and odometer readings, as the printout shows them: only at a work/rest change
     // (entries left behind after the graph was edited aren't shown), and where work runs up to
     // midnight, at 24:00 on that day's sheet rather than at 00:00 on the next.
@@ -71,33 +72,27 @@
       }
       return marks;
     };
+    // Where each diary breaks a limit, as on the main sheets: the 15 minutes in breach, and the
+    // breaches listed on the sheet where they start.
+    const breaches = checked.result.breaches;
+    const inBreach = new Set();
+    breaches.forEach((br) => br.slots.forEach((i) => inBreach.add(i)));
     const days = new Map();
-    for (let p = from; p < to; p++) days.set(start + p, { slots: slots.slice(p * SPD, (p + 1) * SPD), marks: marksOn(p) });
-    const name = String(s.driver || '').trim().slice(0, 60) || fileName.replace(/\.json$/i, '').slice(0, 60);
-    const ruleset = s.ruleset === 'standard-bus-two-up' ? 'standard-two-up' : s.ruleset;
-    const out = { name, ruleset, days, first: start + from, last: start + to - 1, check: null };
-    // Its breaches, under its own work options. Accreditation hours (ACH or AFM) are on each
-    // diary's own table, so they aren't checked here.
-    const pages = Array.isArray(s.pages) ? s.pages : [];
-    const optionAt = (p) => { let id = ruleset; for (let k = 0; k <= p; k++) if (pages[k] && E.RULESETS[pages[k].option]) id = pages[k].option; return id; };
-    const segments = [];
-    for (let p = 0; p < to; p++) {
-      const id = optionAt(p);
-      const last = segments[segments.length - 1];
-      if (last && last.rulesetId === id) last.to = (p + 1) * SPD;
-      else segments.push({ from: p * SPD, to: (p + 1) * SPD, rulesetId: id });
+    for (let p = from; p < to; p++) {
+      const breach = new Set();
+      for (let q = 0; q < SPD; q++) if (inBreach.has(p * SPD + q)) breach.add(q);
+      days.set(start + p, {
+        slots: slots.slice(p * SPD, (p + 1) * SPD), marks: marksOn(p), breach,
+        breaches: breaches.filter((br) => br.slots.length && Math.floor(br.slots[0] / SPD) === p),
+      });
     }
-    const ach = segments.some((g) => /^ach-/.test(g.rulesetId));
-    if (E.RULESETS[ruleset] && !ach) {
-      const fmtTime = (i) => `${dayText(start + Math.floor(i / SPD))} ${clock(i % SPD)}`;
-      try { out.check = E.check(slots.slice(0, to * SPD), ruleset, { fmtTime, segments }); } catch (e) { out.check = null; }
-      out.under = [...new Set(segments.filter((g) => g.to > from * SPD).map((g) => E.RULESETS[g.rulesetId].name))].join(', then ');
-    } else out.under = ach ? 'accreditation hours (not checked here)' : 'an unknown work option';
-    return out;
+    const name = String(s.driver || '').trim().slice(0, 60) || fileName.replace(/\.json$/i, '').slice(0, 60);
+    return { name, days, first: start + from, last: start + to - 1, count: breaches.length, under: checked.under.replace(/^under /, ''), severityLabel: checked.severityLabel };
   }
 
-  // One daily sheet with both diaries: a work row and a rest row, A's line just above B's.
-  function sheetGraph(a, b) {
+  // One daily sheet with both diaries: a work row and a rest row, A's line just above B's, each in
+  // red where it's in breach.
+  function sheetGraph(a, b, breachA, breachB) {
     const svg = svgEl('svg', { viewBox: '0 0 960 120', preserveAspectRatio: 'none', class: 'cmp-graph', role: 'img' });
     for (let q = 0; q < SPD; q++) {
       if (a && b && a[q] !== b[q]) svg.append(svgEl('rect', { x: q * 10, y: 0, width: 10, height: 120, class: 'cmp-diff' }));
@@ -116,6 +111,19 @@
     };
     line(b, 36, 96, 'cmp-b');
     line(a, 24, 84, 'cmp-a');
+    // Work that breaks a limit in red, as on the main sheets, with the stroke up into it and
+    // down out of it.
+    const red = (slots, breach, workY, restY) => {
+      if (!slots || !breach) return;
+      for (let q = 0; q < SPD; q++) {
+        if (slots[q] !== 'W' || !breach.has(q)) continue;
+        svg.append(svgEl('line', { x1: q * 10, y1: workY, x2: q * 10 + 10, y2: workY, class: 'cmp-line cmp-breach' }));
+        if (q > 0 && slots[q - 1] !== 'W') svg.append(svgEl('line', { x1: q * 10, y1: workY, x2: q * 10, y2: restY, class: 'cmp-line cmp-breach' }));
+        if (q < SPD - 1 && slots[q + 1] !== 'W') svg.append(svgEl('line', { x1: q * 10 + 10, y1: workY, x2: q * 10 + 10, y2: restY, class: 'cmp-line cmp-breach' }));
+      }
+    };
+    red(b, breachB, 36, 96);
+    red(a, breachA, 24, 84);
     return svg;
   }
 
@@ -148,8 +156,8 @@
       const item = el('div', `cmp-key-item cmp-key-${k}`);
       item.append(el('span', `cmp-swatch cmp-swatch-${k}`), el('b', null, k === 'a' ? 'Diary A' : 'Diary B'));
       if (d) {
-        const n = d.check ? d.check.breaches.length : null;
-        item.append(el('span', null, ` ${d.name} · ${dayText(d.first)} to ${dayText(d.last)} · ${d.under}${n == null ? '' : ` · ${n ? `${n} breach${n === 1 ? '' : 'es'}` : 'no breaches'}`}`));
+        const n = d.count;
+        item.append(el('span', null, ` ${d.name} · ${dayText(d.first)} to ${dayText(d.last)} · ${d.under} · ${n ? `${n} breach${n === 1 ? '' : 'es'}` : 'no breaches'}`));
       } else item.append(el('span', 'cmp-muted', ' not loaded yet'));
       head.append(item);
     }
@@ -201,8 +209,34 @@
         }
         return [el('span', 'cmp-mark-label', label), row];
       };
-      body.append(...markRow('odometer', 'Odometer'), ...markRow('place', 'Place'), rows, sheetGraph(da, db));
+      body.append(...markRow('odometer', 'Odometer'), ...markRow('place', 'Place'), rows, sheetGraph(da, db, dayA && dayA.breach, dayB && dayB.breach));
+      // The BREACH line for each diary, as on the main sheets: a red block under every 15 minutes
+      // in breach.
+      for (const [which, day] of [['a', dayA], ['b', dayB]]) {
+        if (!day) continue;
+        const strip = svgEl('svg', { viewBox: '0 0 960 10', preserveAspectRatio: 'none', class: 'cmp-strip' });
+        for (let q = 0; q < SPD; q++) {
+          if (!day.breach.has(q) || (q > 0 && day.breach.has(q - 1))) continue;
+          let e = q;
+          while (e < SPD && day.breach.has(e)) e++;
+          strip.append(svgEl('rect', { x: q * 10, y: 0, width: (e - q) * 10, height: 10, class: 'cmp-strip-block' }));
+        }
+        body.append(el('span', 'cmp-strip-label', `${which.toUpperCase()} BREACH`), strip);
+      }
       sheet.append(labels, body);
+      const found = [['a', dayA], ['b', dayB]].flatMap(([which, day]) => (day ? day.breaches.map((br) => [which, br]) : []));
+      if (found.length) {
+        const list = el('ul', 'cmp-breaches');
+        for (const [which, br] of found) {
+          const li = el('li');
+          const d = which === 'a' ? a : b;
+          li.append(el('span', `cmp-swatch cmp-swatch-${which}`), el('b', null, `${which.toUpperCase()} `),
+            el('span', `severity${br.severity ? ` sev-${br.severity}` : ''}`, d.severityLabel(br)),
+            el('strong', null, ` ${br.ruleLabel}: `), document.createTextNode(br.message));
+          list.append(li);
+        }
+        sheet.append(el('h4', 'cmp-breaches-title', `Breaches found on this sheet (${found.length})`), list);
+      }
       if (!da || !db) sheet.append(el('p', 'cmp-note', `Only in ${da ? names.a : names.b}: the other diary has no sheet for this day.`));
       else if (!diffs.length) sheet.append(el('p', 'cmp-same', 'The same in both.'));
       else {
