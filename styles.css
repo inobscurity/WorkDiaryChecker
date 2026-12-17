@@ -207,17 +207,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-drawing legend { font-weight: 700; padding: 0 4px; }
 .cmp-drawing label { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; min-height: 32px; }
 .cmp-drawing .cmp-msg { flex-basis: 100%; }
-.cmp-graph-draw { cursor: crosshair; touch-action: none; }
-.cmp-graph-draw-a { outline: 2px solid var(--cmp-a); outline-offset: -1px; }
-.cmp-graph-draw-b { outline: 2px solid var(--cmp-b); outline-offset: -1px; }
-.cmp-marks-area { grid-column: 1 / -1; display: grid; grid-template-columns: 68px minmax(0, 1fr); }
-.cmp-changes { margin-top: 10px; }
-.cmp-changes h4 { margin: 0 0 4px; font-size: 0.9rem; }
-.cmp-changes-a h4 { color: var(--cmp-a); }
-.cmp-changes-b h4 { color: var(--cmp-b); }
-.cmp-changes-table { border-collapse: collapse; font-size: 0.88rem; }
-.cmp-changes-table th, .cmp-changes-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--row-line); }
-.cmp-changes-table .change-input { width: 100%; min-width: 7rem; min-height: 32px; padding: 3px 6px; border: 1px solid var(--field-edge); border-radius: 6px; background: var(--surface); }
 .cmp-file { display: grid; gap: 4px; font-weight: 700; }
 .cmp-file input { font-weight: 400; max-width: 100%; }
 .cmp-msg { margin: 0; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; }
@@ -226,34 +215,49 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-swatch-b { background: var(--cmp-b); }
 .cmp-key { display: grid; gap: 4px; margin: 12px 0; font-size: 0.92rem; }
 .cmp-muted { color: var(--muted); }
-.cmp-summary { margin: 12px 0; }
-.cmp-sheet { margin: 12px 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--paper-edge); border-radius: 8px; }
-.cmp-sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
-.cmp-sheet-head h3 { margin: 0; font-size: 1rem; }
-.cmp-totals { color: var(--muted); font-size: 0.88rem; }
-.cmp-hours { position: relative; height: 1.2em; margin: 6px 0 2px 68px; color: var(--muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
-.cmp-hours span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
-.cmp-hours .cmp-hour-word { font-weight: 700; }
-.cmp-hours .cmp-hour-first { transform: none; }
-.cmp-hours .cmp-hour-last { transform: translateX(-100%); }
-/* On a phone there is room to number every third hour; the grid still marks each one. */
-@media (max-width: 640px) { .cmp-hours { font-size: 0.66rem; } .cmp-hours .cmp-hour-odd { display: none; } }
-.cmp-pair-label { display: flex; align-items: center; font-size: 0.66rem; font-weight: 700; padding-right: 4px; white-space: nowrap; }
-.cmp-pair { display: block; width: 100%; height: 20px; margin-top: 3px; background: var(--surface); border: 1px solid var(--grid-hour); }
-.cmp-pair-pen { stroke-width: 2.5; vector-effect: non-scaling-stroke; }
-.cmp-pair-a .cmp-pair-pen { stroke: var(--cmp-a); }
-.cmp-pair-b .cmp-pair-pen { stroke: var(--cmp-b); }
-.cmp-pair-draw { cursor: crosshair; touch-action: none; }
-.cmp-body { display: grid; grid-template-columns: 68px minmax(0, 1fr); }
-.cmp-rows { display: grid; grid-template-rows: 1fr 1fr; align-items: center; font-size: 0.8rem; color: var(--muted); }
-.cmp-graph { display: block; width: 100%; height: 90px; background: var(--surface); border: 1px solid var(--grid-hour); }
-.cmp-grid { stroke: var(--grid-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.cmp-grid-6 { stroke: var(--grid-hour); }
 .cmp-diff { fill: var(--cmp-diff); }
+/* The two-driver sheets use the main sheets' look (.sheet, .grid, .cell); these are the extras. */
+.cmp-sheet-grid { position: relative; }
+.cmp-sheet-grid .cell.row-W, .cmp-sheet-grid .cell.row-R, .cmp-sheet-grid .cell.row-T { cursor: default; }
+.cmp-sheet-draw .cell.row-W, .cmp-sheet-draw .cell.row-R, .cmp-sheet-grid .cell.cmp-T-draw { cursor: crosshair; }
+.cmp-sheet-grid .cell.row-W:hover, .cmp-sheet-grid .cell.row-R:hover { background: var(--surface); }
+.cmp-sheet-draw .cell.row-W:hover, .cmp-sheet-draw .cell.row-R:hover { background: var(--diary-light); }
+/* Both drivers' lines, drawn over the WORK and REST rows. */
+.cmp-lines { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.cmp-lines .cmp-diff { opacity: 0.6; }
+.cmp-line { fill: none; stroke-width: 4; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
+.cmp-line.cmp-a { stroke: var(--cmp-a); }
+.cmp-line.cmp-b { stroke: var(--cmp-b); }
+.cmp-line.cmp-breach { stroke: var(--red); }
+/* Each driver's TWO-UP line in their colour. */
+.cell.cmp-T-a { --pen: var(--cmp-a); }
+.cell.cmp-T-b { --pen: var(--cmp-b); }
+.row-label.cmp-label-a { box-shadow: inset 6px 0 0 var(--cmp-a); }
+.row-label.cmp-label-b { box-shadow: inset 6px 0 0 var(--cmp-b); }
+.row-label.row-T > span, .row-label.row-X { text-align: center; line-height: 1.05; }
+.cmp-row-who { display: block; font-size: 0.66rem; }
+.row-label.cmp-row-mark { background: transparent; color: var(--diary); font-size: 0.6rem; letter-spacing: 0.04em; border-bottom: 0; }
+.cmp-sheet-grid .cmp-marks { position: relative; border: 1px solid var(--grid-hour); border-bottom: 0; background: var(--surface); }
+/* Totals: Driver 1's above Driver 2's, each in their colour. */
+.cmp-sheet-grid .total { flex-direction: column; gap: 0; line-height: 1.05; font-size: 0.95rem; }
+.cmp-sheet-grid .total.row-X { font-size: 0.75rem; }
+.cmp-total-a { color: var(--cmp-a); }
+.cmp-total-b { color: var(--cmp-b); }
+.total.row-X .cmp-total-a, .total.row-X .cmp-total-b { color: var(--red); }
+.cmp-box-a { box-shadow: inset 0 4px 0 var(--cmp-a); }
+.cmp-box-b { box-shadow: inset 0 4px 0 var(--cmp-b); }
+.cmp-box-a .meta-value { color: var(--cmp-a); }
+.cmp-box-b .meta-value { color: var(--cmp-b); }
+.cmp-changes-a h3 { color: var(--cmp-a); }
+.cmp-changes-b h3 { color: var(--cmp-b); }
+.cmp-notes { padding: 0 16px 12px; }
+.cmp-notes-title { margin: 8px 0 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--diary); }
+.cmp-breach-item { margin: 4px 0; color: var(--red); }
+.cmp-breach-item b { color: var(--ink); }
+.cmp-breach-item .severity { margin-right: 6px; }
 .cmp-line { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
 .cmp-line.cmp-a { stroke: var(--cmp-a); }
 .cmp-line.cmp-b { stroke: var(--cmp-b); }
-.cmp-mark-label { display: flex; align-items: center; font-size: 0.72rem; line-height: 1.1; color: var(--muted); padding-right: 4px; }
 .cmp-marks { position: relative; border: 1px solid var(--grid-hour); border-bottom: 0; background: var(--surface); }
 .cmp-marks-odometer { height: 64px; }
 .cmp-marks-place { height: 132px; }
@@ -272,12 +276,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-mark-end.cmp-mark-left { transform: translateX(-200%) rotate(180deg); }
 .cmp-mark-end.cmp-mark-right { transform: translateX(-100%) rotate(180deg); }
 .cmp-breach { stroke: var(--red); stroke-width: 3; }
-.cmp-strip-label { display: flex; align-items: center; font-size: 0.66rem; font-weight: 700; color: var(--red); padding-right: 4px; white-space: nowrap; }
-.cmp-strip { display: block; width: 100%; height: 10px; margin-top: 3px; background: var(--surface); border: 1px solid var(--grid-hour); }
-.cmp-strip-block { fill: var(--red); }
-.cmp-breaches-title { margin: 10px 0 4px; font-size: 0.9rem; color: var(--red); }
-.cmp-breaches { margin: 0; padding: 0; list-style: none; font-size: 0.88rem; display: grid; gap: 4px; }
-.cmp-breaches .severity { margin-right: 2px; }
 .cmp-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .cmp-diffs { margin: 8px 0 0; padding-left: 20px; font-size: 0.88rem; }
 .cmp-same, .cmp-note { margin: 8px 0 0; color: var(--muted); font-size: 0.88rem; }
@@ -292,8 +290,19 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .printing-compare .cmp > summary, .printing-compare .cmp > .ach-lead, .printing-compare .cmp-pick,
   .printing-compare .cmp-buttons, .printing-compare .cmp-drawing, .printing-compare .cmp-changes,
   .printing-compare .cmp-no-draw, .printing-compare #cmp-msg-both { display: none !important; }
-  .printing-compare .cmp-graph-draw, .printing-compare .cmp-pair-draw { outline: 0; }
-  .printing-compare .cmp-sheet { break-inside: avoid; }
+  /* One sheet per page, its graph kept together; the place row is shorter to fit. */
+  .printing-compare .cmp-sheet { break-before: page; box-shadow: none; margin: 0; overflow: visible; }
+  .printing-compare .cmp-key + .cmp-sheet { break-before: auto; }
+  .printing-compare .cmp-sheet .grid-scroll { break-inside: avoid; overflow: visible; }
+  .printing-compare .cmp-sheet .grid { min-width: 0; }
+  .printing-compare .cmp-marks-place { height: 112px; }
+  .printing-compare .cmp-marks-odometer { height: 56px; }
+  .printing-compare .cmp-sheet .meta-box { min-height: 0; padding: 3px 10px 4px; }
+  .printing-compare .cmp-sheet .grid-scroll { padding-top: 4px; }
+  .printing-compare .cmp-notes, .printing-compare .cmp-sheet .sheet-breaches { font-size: 0.8rem; }
+  .printing-compare .cmp-diffs { margin-top: 2px; }
+  .printing-compare .cmp-breach-item { margin: 1px 0; }
+  .printing-compare .cmp-breach-item, .printing-compare .cmp-diffs li { break-inside: avoid; }
   .printing-compare .cmp-key { margin-top: 0; }
 }
 
