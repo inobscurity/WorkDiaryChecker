@@ -247,6 +247,24 @@
       </div>
     </details>
 
+    <details class="fold cmp">
+      <summary><h2>Compare two exports</h2></summary>
+      <p class="ach-lead">Load two files made with <b>Export</b>, for example the same days entered by two
+        people, or a diary before and after a correction. Both are drawn on the same daily sheets:
+        Diary A in blue and Diary B in orange, with the times they differ shaded. The files are only
+        read here: your own entries on this page don't change.</p>
+      <div class="cmp-pick">
+        <label class="cmp-file cmp-file-a"><span><span class="cmp-swatch cmp-swatch-a"></span>Diary A</span>
+          <input type="file" id="cmp-file-a" accept=".json,application/json"></label>
+        <p id="cmp-msg-a" class="cmp-msg" role="status"></p>
+        <label class="cmp-file cmp-file-b"><span><span class="cmp-swatch cmp-swatch-b"></span>Diary B</span>
+          <input type="file" id="cmp-file-b" accept=".json,application/json"></label>
+        <p id="cmp-msg-b" class="cmp-msg" role="status"></p>
+      </div>
+      <button type="button" id="cmp-clear">Clear the comparison</button>
+      <div id="cmp-result" class="cmp-result"></div>
+    </details>
+
     <footer class="footer">
       <p>Times are in the time zone of the driver's base. Time is counted as on the NHVR "Counting
         time" page: periods under 24 hours from the end of any rest break, and longer periods from the
@@ -285,5 +303,6 @@
 
   <script src="rules.js"></script>
   <script src="app.js"></script>
+  <script src="compare.js"></script>
 </body>
 </html>
