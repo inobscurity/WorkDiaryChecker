@@ -241,7 +241,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-changes-a h3 { color: var(--cmp-a); }
 .cmp-changes-b h3 { color: var(--cmp-b); }
 .cmp-notes { padding: 0 16px 12px; }
-.cmp-notes-title { margin: 8px 0 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--diary); }
 .cmp-breach-item { margin: 4px 0; color: var(--red); }
 .cmp-breach-item b { color: var(--ink); }
 .cmp-breach-item .severity { margin-right: 6px; }
@@ -267,8 +266,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-mark-end.cmp-mark-right { transform: translateX(-100%) rotate(180deg); }
 .cmp-breach { stroke: var(--red); stroke-width: 3; }
 .cmp-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-.cmp-diffs { margin: 8px 0 0; padding-left: 20px; font-size: 0.88rem; }
-.cmp-same, .cmp-note { margin: 8px 0 0; color: var(--muted); font-size: 0.88rem; }
+.cmp-note { margin: 8px 0 0; color: var(--muted); font-size: 0.88rem; }
 @media (max-width: 640px) {
   .cmp-pick { grid-template-columns: minmax(0, 1fr); }
 }
@@ -290,9 +288,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .printing-compare .cmp-sheet .meta-box { min-height: 0; padding: 3px 10px 4px; }
   .printing-compare .cmp-sheet .grid-scroll { padding-top: 4px; }
   .printing-compare .cmp-notes, .printing-compare .cmp-sheet .sheet-breaches { font-size: 0.8rem; }
-  .printing-compare .cmp-diffs { margin-top: 2px; }
   .printing-compare .cmp-breach-item { margin: 1px 0; }
-  .printing-compare .cmp-breach-item, .printing-compare .cmp-diffs li { break-inside: avoid; }
+  .printing-compare .cmp-breach-item { break-inside: avoid; }
   .printing-compare .cmp-key { margin-top: 0; }
 }
 
