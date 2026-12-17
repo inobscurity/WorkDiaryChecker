@@ -38,6 +38,36 @@ daily sheet, after a page with the breaches found.
 It runs in any modern browser, on a phone, tablet or computer. Entries stay on the device; nothing
 is sent anywhere.
 
+## Two drivers
+
+The **Two drivers** section at the bottom of the page puts two drivers' work diaries on the same
+daily sheets, to see how their work lines up (for example, two-up partners or a changeover).
+The sheets are laid out like the main ones: Driver 1's line in blue and Driver 2's in orange, with
+the times they differ shaded.
+
+- **Start blank sheets** starts both drivers on the same dates with one tap. If one driver is
+  already loaded, the other starts on that driver's dates.
+- **Load an export** under Driver 1 or Driver 2 loads a file saved with **Export** on the main
+  sheets.
+- Set each driver's name, date of the first sheet, number of sheets and work option in their box.
+- Under **Draw on the sheets for**, pick Driver 1 or Driver 2, then tap or drag along the WORK or
+  REST row, as on the main sheets. Drag along that driver's TWO-UP line to mark two-up driving.
+- Each sheet has a **TWO-UP** and a **BREACH** line for each driver, and both drivers' total
+  hours. Breaches are found by the main checker itself, so they match what the main sheets would
+  show, and are listed under each sheet.
+- Places and odometer readings are entered in the table under each sheet for the driver being
+  drawn. Both drivers' entries show above the graph, as on the printout (once where both are the
+  same).
+- **Export Driver 1** and **Export Driver 2** save a normal file that can be imported on the main
+  sheets. **Export both in one file** saves the two together, and **Load both drivers from one
+  file** brings them back (a second tap is asked for if it would replace drivers already there).
+- **Print both drivers** prints just these sheets, one per page.
+- **Clear both drivers** (two taps) empties the section. **Clear all** at the top clears it too.
+
+The two drivers are kept on the device separately from the main sheets, which they never change.
+Work before the sheets, comments and personal use can't be entered here; a loaded file keeps its
+own.
+
 ## Install it as an app
 
 Once installed, it opens full screen from its own icon and works with no signal.
@@ -54,7 +84,8 @@ Once installed, it opens full screen from its own icon and works with no signal.
 Standard hours and all risk categories come from the Heavy Vehicle (Fatigue Management) National
 Regulation, current as at 1 August 2026 (Schedules 1 and 2). BFM hours come from the NHVR's
 "Work and rest hours" page for operators whose BFM accreditation is still in force. AFM hours and
-Alternative Compliance Hours (ACH) are set on each operator's certificate and are not checked.
+Alternative Compliance Hours (ACH) are set on each operator's certificate: they are checked only
+as entered under **Your accreditation hours**, which has a solo and a two-up table.
 
 Under BFM, the escalated risk thresholds in Schedule 2, Table 2 are checked: more than 15½ hours
 work in 24 hours, less than 7 continuous hours rest in 24 hours (solo), more than 154 hours work in
@@ -77,7 +108,7 @@ Regulator (NHVR).
 ## Hosting it yourself
 
 The app is plain static files with no build step: `index.html`, `styles.css`, `rules.js`,
-`app.js`, `sw.js`, `manifest.webmanifest` and the `icons` folder. Put them on any web host, such
+`app.js`, `compare.js`, `theme.js`, `sw.js`, `manifest.webmanifest` and the `icons` folder. Put them on any web host, such
 as Netlify Drop, your own website or GitHub Pages. Offline use and installing need the site to be
 served over HTTPS.
 

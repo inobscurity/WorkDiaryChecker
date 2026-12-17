@@ -40,7 +40,6 @@
   const dayNo = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); };
   const dayText = (n) => new Date(n * 86400000).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const clock = (slot) => { const m = slot * SLOT_MIN; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-  const hm = (slots) => { const m = slots * SLOT_MIN; const h = Math.floor(m / 60); return h && m % 60 ? `${h}h ${m % 60}m` : h ? `${h}h` : `${m % 60}m`; };
   const nameOf = (which) => (drivers[which] && String(drivers[which].driver || '').trim()) || TITLE[which];
   const longName = (which) => (drivers[which] && String(drivers[which].driver || '').trim() ? `${TITLE[which]} (${nameOf(which)})` : TITLE[which]);
 
@@ -326,20 +325,6 @@
     return wrap;
   }
 
-  // The times on one day where the two differ: "05:00–06:30: Driver 1 work, Driver 2 rest".
-  function differences(a, b) {
-    const out = [];
-    let q = 0;
-    while (q < SPD) {
-      if (a[q] === b[q]) { q++; continue; }
-      const start = q;
-      const kind = a[q];
-      while (q < SPD && a[q] !== b[q] && a[q] === kind) q++;
-      out.push(`${clock(start)}–${q === SPD ? '24:00' : clock(q)}: ${longName('a')} ${kind === 'W' ? 'work' : 'rest'}, ${longName('b')} ${kind === 'W' ? 'rest' : 'work'} (${hm(q - start)})`);
-    }
-    return out;
-  }
-
   function sheetFor(n) {
     const days = { a: view.a && view.a.days.get(n), b: view.b && view.b.days.get(n) };
     const found = WHO.flatMap((which) => (days[which] ? days[which].breaches.map((br) => [which, br]) : []));
@@ -467,16 +452,7 @@
     if (table) sheet.append(table);
     const notes = el('div', 'sheet-notes cmp-notes');
     if (!table) notes.append(el('p', 'cmp-note cmp-no-draw', `${longName(drawing)} has no sheet for this day: change their first sheet's date or number of sheets to draw here.`));
-    if (days.a && days.b) {
-      const diffs = differences(days.a.slots, days.b.slots);
-      if (!diffs.length) notes.append(el('p', 'cmp-same', 'Both drivers the same all day.'));
-      else {
-        notes.append(el('h3', 'cmp-notes-title', 'Where the two differ (shaded)'));
-        const list = el('ul', 'cmp-diffs');
-        for (const t of diffs) list.append(el('li', null, t));
-        notes.append(list);
-      }
-    } else if (view.a && view.b) notes.append(el('p', 'cmp-note', `Only ${longName(days.a ? 'a' : 'b')} has a sheet for this day.`));
+    if (view.a && view.b && !(days.a && days.b)) notes.append(el('p', 'cmp-note', `Only ${longName(days.a ? 'a' : 'b')} has a sheet for this day.`));
     if (notes.childNodes.length) sheet.append(notes);
     const breaches = el('div', 'sheet-breaches');
     if (found.length) {
