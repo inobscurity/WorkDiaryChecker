@@ -270,8 +270,9 @@
         see how their work lines up. Both go on the same daily sheets: Driver 1 in blue and Driver 2
         in orange, with the times they differ shaded, each driver's breaches in red as on the main
         sheets, and places and odometer readings above the graph (once, in black, or white in dark
-        mode, where both drivers have the same). These are kept apart from the main sheets, which
-        don't change.</p>
+        mode, where both drivers have the same). <b>Export both in one file</b> keeps the two together,
+        and <b>Load both drivers from one file</b> brings them back. These are kept apart from the main
+        sheets, which don't change.</p>
       <div class="cmp-pick">
         <div class="cmp-panel cmp-panel-a" id="cmp-panel-a">
           <h3><span class="cmp-swatch cmp-swatch-a"></span>Driver 1</h3>
@@ -321,6 +322,8 @@
       <div class="cmp-buttons">
         <button type="button" id="cmp-print">Print both drivers</button>
         <button type="button" id="cmp-export-both" disabled>Export both in one file</button>
+        <button type="button" id="cmp-load-both">Load both drivers from one file</button>
+        <input type="file" id="cmp-file-both" accept=".json,application/json" hidden>
         <button type="button" id="cmp-clear">Clear both drivers</button>
       </div>
       <p id="cmp-msg-both" class="cmp-msg" role="status"></p>
