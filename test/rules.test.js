@@ -37,6 +37,29 @@ const tests = {
     assert.deepEqual(r.breaches[0].slots, [H(11.25)]);
   },
 
+  'a breach carries on while work runs past the end of the period (two-up, 15:15 to 21:00)'() {
+    // The owner's example: 06:00–09:30 work, rest, then 15:15–21:00 work. The 5½ hours from
+    // 15:15 end at 20:45 with 5½ hours worked; with no rest after, the breach runs to 21:00.
+    const r = check(record([[0, 6, 'R'], [6, 9.5, 'W'], [9.5, 15.25, 'R'], [15.25, 21, 'W'], [21, 48, 'R']]), 'standard-two-up');
+    const b = r.breaches.find((x) => x.ruleId === 'std2-5.5h');
+    assert.ok(b, ids(r).join(', '));
+    assert.deepEqual(b.slots, [H(20.5), H(20.75)]);
+    assert.match(b.message, /carried on without a break until/);
+  },
+
+  'a carried-on breach runs over midnight until the driver stops'() {
+    const r = check(record([[0, 18, 'R'], [18, 26, 'W'], [26, 48, 'R']]), 'standard-solo');
+    const b = r.breaches.find((x) => x.ruleId === 'std-5.5h');
+    assert.equal(b.slots[0], H(23.25));
+    assert.equal(b.slots[b.slots.length - 1], H(25.75));
+  },
+
+  'a breach that ends before the period ends does not carry on'() {
+    // 5½ hours work then a rest inside the period: only the 15 minutes over are marked.
+    const r = check(record([[0, 6, 'R'], [6, 11.5, 'W'], [11.5, 24, 'R']]), 'standard-solo');
+    assert.deepEqual(r.breaches[0].slots, [H(11.25)]);
+  },
+
   'the same 6 hours straight is fine under BFM'() {
     const r = check(record([[0, 6, 'R'], [6, 12, 'W'], [12, 24, 'R']]), 'bfm-solo');
     assert.deepEqual(ids(r), []);
