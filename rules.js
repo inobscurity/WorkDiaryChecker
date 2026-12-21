@@ -586,10 +586,18 @@
             }
             if (over.length) {
               const amount = cum - rule.maxWork;
+              // Over the limit when the period ends, and still working: no rest has started a new
+              // period, so the breach carries on until the driver stops work.
+              let carried = '';
+              if (over[over.length - 1] === end - 1) {
+                let i = end;
+                while (i < n && work[i]) over.push(i++);
+                if (i > end) carried = ` Work carried on without a break until ${fmtTime(i)}.`;
+              }
               findings.push({
                 kind: 'work', start: s, end, amount, slots: over,
                 ...riskOf(rule, 'work', amount, cum),
-                message: `Worked ${formatDuration(cum)} in ${range} — the limit is ${formatDuration(rule.maxWork)} (${formatDuration(amount)} over).`,
+                message: `Worked ${formatDuration(cum)} in ${range} — the limit is ${formatDuration(rule.maxWork)} (${formatDuration(amount)} over).${carried}`,
               });
             }
           }
