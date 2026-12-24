@@ -23,6 +23,8 @@ category. It runs in the browser; entries stay on the device and nothing is sent
   its own storage, apart from the page's own entries.
 - `theme.js`: dark mode. `sw.js`: offline cache. `manifest.webmanifest`, `icons/`.
 - `test/`: the rule tests. Run: `for f in test/*.test.js; do node "$f"; done`
+- `test/break-ui/`: worst-case sample diaries and a browser check that loads them at phone and
+  computer widths. Run: `node test/break-ui/check.js` (needs Playwright). See its README.
 
 ## The two branches
 
