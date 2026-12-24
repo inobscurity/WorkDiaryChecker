@@ -623,10 +623,12 @@
   // A block's value is the line it is drawn on.
   const LINES = ['W', 'R'];
 
+  // Made once: toLocaleDateString builds a new formatter on every call, and the sheets label
+  // every 15-minute block with its date, so redrawing while dragging was slow.
+  const DATE_LONG = new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const DATE_SHORT = new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
   function formatDate(date, long) {
-    return date.toLocaleDateString('en-AU', long
-      ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
-      : { weekday: 'short', day: 'numeric', month: 'short' });
+    return (long ? DATE_LONG : DATE_SHORT).format(date);
   }
 
   function clock(i) {
@@ -634,8 +636,17 @@
     return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
   }
 
+  // The date of each sheet, worked out once per sheet rather than once per block.
+  let dayLabels = { start: null, labels: new Map() };
+  function dayLabel(p) {
+    const start = state.startDate || firstDateISO();
+    if (dayLabels.start !== start) dayLabels = { start, labels: new Map() };
+    if (!dayLabels.labels.has(p)) dayLabels.labels.set(p, formatDate(pageDate(p)));
+    return dayLabels.labels.get(p);
+  }
+
   function fmtTime(i) {
-    return `${formatDate(pageDate(Math.floor(i / SLOTS_PER_DAY)))} ${clock(i)}`;
+    return `${dayLabel(Math.floor(i / SLOTS_PER_DAY))} ${clock(i)}`;
   }
 
   // The 15-minute block the time now falls in, or -1 when today is not on the sheets.
@@ -2209,6 +2220,9 @@
     s.breaches.replaceChildren(el('h3', null, `Breaches found on this sheet (${list.length})`), ul);
   }
 
+  const SUMMARY_SHOWN = 10;
+  let summaryShowAll = false;
+
   function renderSummary() {
     const box = $('#summary');
     const hasWork = state.slots.includes('W');
@@ -2227,9 +2241,25 @@
     const parts = [title];
     if (state.example) parts.push(el('p', 'facts', 'These are example entries. Clear all to enter your own.'));
     if (count) {
+      // A long list would push the sheets far down the page (on a phone, dozens of screens), so
+      // the first few show, with a button for the rest. Every breach is still red on its sheet
+      // and listed under it.
+      if (count <= SUMMARY_SHOWN) summaryShowAll = false;
       const ul = el('ul');
-      ul.append(...result.breaches.map(breachItem));
+      ul.append(...(summaryShowAll ? result.breaches : result.breaches.slice(0, SUMMARY_SHOWN)).map(breachItem));
       parts.push(ul);
+      if (count > SUMMARY_SHOWN) {
+        const more = el('button', 'summary-more', summaryShowAll ? `Show the first ${SUMMARY_SHOWN} only` : `Show all ${count} breaches`);
+        more.type = 'button';
+        more.setAttribute('aria-expanded', String(summaryShowAll));
+        more.addEventListener('click', () => {
+          summaryShowAll = !summaryShowAll;
+          renderSummary();
+          applySelection();
+          $('#summary .summary-more').focus();
+        });
+        parts.push(more);
+      }
     }
     const total = state.slots.filter((v, i) => v === 'W' && i >= FIRST * SLOTS_PER_DAY && i < recordEnd()).length;
     const facts = [`Total work across the ${MAIN_SHEETS + extraSheets()} sheets: ${formatDuration(total)}.`];
@@ -2619,6 +2649,8 @@
   function resetFolds() {
     document.querySelectorAll('details.fold, details.limits').forEach((d) => { d.open = false; });
     $('#sheets-section').open = true;
+    // The summary's long breach list goes back to its first few too.
+    if (summaryShowAll) { summaryShowAll = false; renderSummary(); }
   }
   window.addEventListener('pageshow', resetFolds);
 
