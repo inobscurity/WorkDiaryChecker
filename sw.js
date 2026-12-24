@@ -1,6 +1,6 @@
 // Keeps the checker working offline.
 const PREFIX = 'work-diary-checker-v';
-const CACHE = `${PREFIX}70`;
+const CACHE = `${PREFIX}71`;
 const FILES = [
   './',
   'index.html',
