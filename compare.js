@@ -490,7 +490,18 @@
     out.append(head);
     const firsts = WHO.filter((w) => view[w]).map((w) => view[w].first);
     const lasts = WHO.filter((w) => view[w]).map((w) => view[w].last);
-    for (let n = Math.min(...firsts); n <= Math.max(...lasts); n++) out.append(sheetFor(n));
+    // Only the days where either driver has a sheet: two diaries weeks or a year apart get one
+    // line for the days between, not a blank sheet for each of them.
+    const has = (n) => WHO.some((w) => view[w] && view[w].days.has(n));
+    let gapFrom = null;
+    for (let n = Math.min(...firsts); n <= Math.max(...lasts); n++) {
+      if (!has(n)) { if (gapFrom == null) gapFrom = n; continue; }
+      if (gapFrom != null) {
+        out.append(el('p', 'cmp-gap', gapFrom === n - 1 ? `No sheets on ${dayText(gapFrom)}.` : `No sheets from ${dayText(gapFrom)} to ${dayText(n - 1)}.`));
+        gapFrom = null;
+      }
+      out.append(sheetFor(n));
+    }
   }
 
   // Each driver's details: name, first sheet, number of sheets and work option, and their buttons.
@@ -555,7 +566,8 @@
         drivers.a = a;
         drivers.b = b;
         drawing = a ? 'a' : 'b';
-        msg.textContent = `Loaded both drivers from ${file.name}`;
+        msg.textContent = a && b ? `Loaded both drivers from ${file.name}`
+          : `Loaded ${a ? 'Driver 1' : 'Driver 2'} from ${file.name}. This file has no ${a ? 'Driver 2' : 'Driver 1'} in it.`;
       } else if (data && data.app === EXPORT_APP && data.entries && typeof data.entries === 'object') {
         if (which === 'both') { msg.textContent = 'This file has one driver in it. Load it with Load an export under Driver 1 or Driver 2.'; $('#cmp-file-both').value = ''; return; }
         const entries = cleaned(data.entries);

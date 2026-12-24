@@ -194,7 +194,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .cmp { margin: 16px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--paper-edge); border-radius: 8px; }
 .cmp-pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin: 10px 0; }
-.cmp-panel { padding: 10px 12px; border: 1px solid var(--paper-edge); border-radius: 8px; background: var(--surface-2); display: grid; gap: 8px; align-content: start; }
+.cmp-panel { padding: 10px 12px; border: 1px solid var(--paper-edge); border-radius: 8px; background: var(--surface-2); display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
 .cmp-panel h3 { margin: 0; font-size: 1rem; }
 .cmp-panel-a { border-top: 4px solid var(--cmp-a); }
 .cmp-panel-b { border-top: 4px solid var(--cmp-b); }
@@ -208,7 +208,16 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cmp-drawing label { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; min-height: 32px; }
 .cmp-drawing .cmp-msg { flex-basis: 100%; }
 .cmp-file { display: grid; gap: 4px; font-weight: 700; }
-.cmp-file input { font-weight: 400; max-width: 100%; }
+.cmp-file input { font-weight: 400; width: 100%; min-width: 0; }
+/* The Two drivers buttons, styled like the rest of the page's buttons. */
+.cmp button {
+  padding: 8px 14px; min-height: 38px; border-radius: 6px; border: 1px solid var(--diary);
+  background: var(--surface); color: var(--diary); font-weight: 600; cursor: pointer;
+}
+.cmp button:hover:not(:disabled) { background: var(--diary-light); }
+.cmp button:disabled { opacity: 0.5; cursor: default; }
+.cmp button[data-armed="1"], .cmp button[data-armed="1"]:hover { background: var(--red); border-color: var(--red); color: #fff; }
+.cmp-gap { margin: 12px 0; padding: 8px 12px; border: 1px dashed var(--paper-edge); border-radius: 8px; color: var(--muted); font-size: 0.9rem; text-align: center; }
 .cmp-msg { margin: 0; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; }
 .cmp-swatch { display: inline-block; width: 22px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .cmp-swatch-a { background: var(--cmp-a); }
@@ -323,7 +332,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 #ach-use, #ach-use-two-up { background: var(--diary); color: #fff; }
 .ach-sub { margin: 14px 0 0; padding-bottom: 6px; font-size: 0.95rem; color: var(--diary); border-bottom: 1px solid var(--row-line); }
-@media (max-width: 600px) { .ach-row { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .ach-row { grid-template-columns: 1fr; } .ach-check { white-space: normal; } }
 .earlier-lead { margin: 4px 0 10px; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
 .earlier-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
 .earlier-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -377,6 +386,12 @@ input.invalid { border-color: var(--red) !important; outline: 1px solid var(--re
 .summary-title { margin: 0; font-weight: 700; font-size: 1.05rem; }
 .summary.bad .summary-title { color: var(--red); }
 .summary.good .summary-title { color: var(--green); }
+.summary-more {
+  margin: 2px 0 8px; padding: 6px 12px; min-height: 36px; border-radius: 6px; border: 1px solid var(--red);
+  background: var(--surface); color: var(--red); font-weight: 600; cursor: pointer;
+}
+.summary-more:hover { background: var(--red-light, var(--surface-2)); }
+@media print { .summary-more { display: none; } }
 .summary ul { margin: 8px 0 0; padding-left: 0; list-style: none; }
 .summary .facts { margin: 8px 0 0; color: var(--muted); }
 .summary .notes { margin-top: 6px; color: var(--muted); font-size: 0.88rem; list-style: disc; padding-left: 20px; }
@@ -613,6 +628,21 @@ button.tick-item { cursor: pointer; min-height: 32px; }
 .changes tr.empty td { color: var(--muted); font-style: italic; }
 .change-input { width: 100%; min-width: 90px; border: 0; border-bottom: 1px dashed var(--field-edge); background: transparent; padding: 2px 0; color: var(--pen); }
 .change-input:focus { outline: none; border-bottom-color: var(--diary); }
+/* Narrow phones: the four columns left the odometer a sliver, with its warnings one or two
+   letters a line. Each change takes two lines instead: time and change, then location and
+   odometer side by side, each with its own small label. */
+@media screen and (max-width: 400px) {
+  .changes thead { display: none; }
+  .changes tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--row-line); }
+  .changes td { padding: 2px 0; border-bottom: 0; min-width: 0; }
+  .changes tr.empty td { grid-column: 1 / -1; }
+  .changes td:nth-child(3)::before, .changes td:nth-child(4)::before {
+    display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);
+  }
+  .changes td:nth-child(3)::before { content: "Location"; }
+  .changes td:nth-child(4)::before { content: "Odometer"; }
+  .changes .change-input { min-width: 0; }
+}
 
 .sheet-breaches { padding: 0 16px; }
 .sheet-breaches:not(:empty) { padding: 4px 16px 14px; border-top: 2px solid var(--red); background: var(--red-light); }
