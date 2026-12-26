@@ -21,15 +21,16 @@ function record(days, work) {
 const rule = (rs, id) => RULESETS[rs].rules.find((r) => r.id === id);
 const breaches = (r, id, kind) => r.breaches.filter((b) => b.ruleId === id && (!kind || b.kind === kind));
 
-test('BFM 14 days counts only from the end of a 24-hour rest, not a night rest break', () => {
+test('BFM 14 days counts from the end of a 24-hour rest or of a night rest break', () => {
+  // NHVR "Counting time" (BFM): "A BFM solo driver would count a period of 14 days from the end of
+  // a rest break of 24 or more continuous hours OR from the end of a night rest break."
   // Rest to 06:00 on day 0, then work 06-18 each day: rests of 12 hours, all night rest breaks.
   const days = [];
   for (let d = 0; d < 20; d++) days.push([d, 6, 18]);
   const runs = findRestRuns(record(20, days).map((v) => v === 'W'));
   const starts = windowStarts(runs, rule('bfm-solo', 'bfm-14d'), 20 * D);
-  // Only the end of the first rest starts a period until 14 days have passed: the night rest
-  // breaks in between don't.
-  assert.deepEqual(starts.filter((s) => s < 14 * D + H(6)), [H(6)]);
+  // Each night rest break ends at 06:00 and starts a period.
+  assert.deepEqual(starts.filter((s) => s < 5 * D), [0, 1, 2, 3, 4].map((d) => d * D + H(6)));
 });
 
 test('BFM 14-day rest breach without 30 hours over two nights is escalated', () => {

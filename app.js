@@ -2099,7 +2099,7 @@
     if (!b) return;
     const rule = RULESETS[b.rulesetId || state.ruleset].rules.find((r) => r.id === b.ruleId);
     const d = rule ? describeRule(rule)
-      : { work: 'After BFM (alternative compliance hours), a reset rest break of at least 48 continuous hours before driving under another work option', rest: '' };
+      : { work: 'After AFM, ACH or exemption hours, a reset rest break of at least 48 continuous hours before driving under another work option', rest: '' };
     const tag = $('#detail-tag');
     tag.className = `severity${b.severity ? ` sev-${b.severity}` : ''}`;
     tag.textContent = severityLabel(b);

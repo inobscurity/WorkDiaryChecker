@@ -45,6 +45,10 @@
   //   maxWork       maximum work in the window
   //   workRisk      upper bounds of minor, substantial and severe risk for work over the limit
   //   restBlocks    { length, count }: required continuous rest blocks inside the window
+  //   breakBlocks   { block, total }: rest (any rest) in blocks of at least `block` inside the
+  //                 window. Counting in 15-minute blocks this follows from `maxWork`; counting by
+  //                 the minute it doesn't: an EWD counts a rest of under 15 minutes towards no
+  //                 minimum rest (NHVR "Counting time")
   //   restInBlocks  { block, total }: rest in blocks of at least `block`, separate from a
   //                 24-hour continuous block (section 22(3)(b))
   //   nightRests    { count, consecutive }: required night rest breaks inside the window. With
@@ -75,10 +79,11 @@
   const ESCALATED_DAY = [H(0.25), H(0.5)];
   const ESCALATED_WEEKS = [H(0.5), H(1)];
 
+  const Q = H(0.25);
   const SHORT_PERIODS = (prefix, source) => [
-    { id: `${prefix}-5.5h`, period: H(5.5), relevantRest: 1, maxWork: H(5.25), workRisk: ALWAYS_MINOR, restText: '15 continuous minutes rest', source },
-    { id: `${prefix}-8h`, period: H(8), relevantRest: 1, maxWork: H(7.5), workRisk: ALWAYS_MINOR, restText: '30 minutes rest in blocks of at least 15 continuous minutes', source },
-    { id: `${prefix}-11h`, period: H(11), relevantRest: 1, maxWork: H(10), workRisk: RISK_11H, restText: '60 minutes rest in blocks of at least 15 continuous minutes', source },
+    { id: `${prefix}-5.5h`, period: H(5.5), relevantRest: 1, maxWork: H(5.25), workRisk: ALWAYS_MINOR, breakBlocks: { block: Q, total: Q }, restText: '15 continuous minutes rest', source },
+    { id: `${prefix}-8h`, period: H(8), relevantRest: 1, maxWork: H(7.5), workRisk: ALWAYS_MINOR, breakBlocks: { block: Q, total: H(0.5) }, restText: '30 minutes rest in blocks of at least 15 continuous minutes', source },
+    { id: `${prefix}-11h`, period: H(11), relevantRest: 1, maxWork: H(10), workRisk: RISK_11H, breakBlocks: { block: Q, total: H(1) }, restText: '60 minutes rest in blocks of at least 15 continuous minutes', source },
   ];
 
   // Schedule 2, Table 2: more than 288 hours work in 28 days is an escalated risk breach under
@@ -135,14 +140,15 @@
       source: 'NHVR work and rest hours (BFM solo drivers). Risk categories from the Heavy Vehicle (Fatigue Management) National Regulation, Schedule 2',
       alternative: true,
       rules: [
-        { id: 'bfm-6.25h', period: H(6.25), relevantRest: 1, maxWork: H(6), workRisk: RISK_DAY, restText: '15 continuous minutes rest' },
-        { id: 'bfm-9h', period: H(9), relevantRest: 1, maxWork: H(8.5), workRisk: RISK_DAY, restText: '30 minutes rest in blocks of 15 continuous minutes' },
-        { id: 'bfm-12h', period: H(12), relevantRest: 1, maxWork: H(11), workRisk: RISK_DAY, restText: '60 minutes rest in blocks of 15 continuous minutes' },
+        { id: 'bfm-6.25h', period: H(6.25), relevantRest: 1, maxWork: H(6), workRisk: RISK_DAY, breakBlocks: { block: Q, total: Q }, restText: '15 continuous minutes rest' },
+        { id: 'bfm-9h', period: H(9), relevantRest: 1, maxWork: H(8.5), workRisk: RISK_DAY, breakBlocks: { block: Q, total: H(0.5) }, restText: '30 minutes rest in blocks of 15 continuous minutes' },
+        { id: 'bfm-12h', period: H(12), relevantRest: 1, maxWork: H(11), workRisk: RISK_DAY, breakBlocks: { block: Q, total: H(1) }, restText: '60 minutes rest in blocks of 15 continuous minutes' },
         { id: 'bfm-24h', period: H(24), relevantRest: H(7), maxWork: H(14), workRisk: RISK_DAY, restBlocks: { length: H(7), count: 1 }, escalated: { maxWork: H(15.5), restLength: H(7) }, restText: '7 continuous hours stationary rest' },
         { id: 'bfm-7d', period: DAYS(7), relevantRest: H(24), maxLongNight: H(36), workRisk: RISK_WEEKS, workText: 'Max 36 hours long/night work', restText: 'No limit has been set' },
         // Counted from the end of a 24-hour rest only: it is the longest major rest break the
         // period requires (HVNL s 247(a)).
-        { id: 'bfm-14d', period: DAYS(14), relevantRest: H(24), maxWork: H(144), workRisk: RISK_WEEKS, escalated: { maxWork: H(154), nightRest30: true }, restBlocks: { length: H(24), count: 2 }, nightRests: { count: 4, consecutive: true }, restText: '24 continuous hours stationary rest taken after no more than 84 hours work, and 24 continuous hours stationary rest, and 2 night rest breaks, and 2 night rest breaks taken on consecutive days' },
+        // Counted from the end of a 24-hour rest or of a night rest break (NHVR "Counting time": BFM).
+        { id: 'bfm-14d', period: DAYS(14), relevantRest: H(24), relevantNight: true, maxWork: H(144), workRisk: RISK_WEEKS, escalated: { maxWork: H(154), nightRest30: true }, restBlocks: { length: H(24), count: 2 }, nightRests: { count: 4, consecutive: true }, restText: '24 continuous hours stationary rest taken after no more than 84 hours work, and 24 continuous hours stationary rest, and 2 night rest breaks, and 2 night rest breaks taken on consecutive days' },
         { id: 'bfm-84h', label: 'Between 24-hour rest breaks', period: DAYS(7), betweenRests: { rest: H(24), maxWork: H(84) }, workRisk: RISK_WEEKS, workText: 'Max 84 hours work', restText: '24 continuous hours stationary rest' },
         ESCALATED_28D('bfm'),
       ],
@@ -387,10 +393,21 @@
 
   // A reset rest break is at least 48 continuous hours rest (Heavy Vehicle National Law s 263(5)).
   const RESET_REST = H(48);
-  const OPTION_NAMES = { standard: 'Standard Hours', alternative: 'BFM (alternative compliance hours)' };
+  const OPTION_NAMES = { standard: 'Standard Hours', bfm: 'BFM hours', afm: 'AFM hours', ach: 'Alternative Compliance Hours', exemption: 'exemption hours', alternative: 'alternative compliance hours' };
   // Solo, two-up and bus tables are all one work and rest hours option: standard hours (HVNL
-  // s 243). BFM, under an accreditation still in force, is alternative compliance hours.
-  const optionOf = (ruleset) => (ruleset.alternative ? 'alternative' : 'standard');
+  // s 243). BFM and AFM, under an accreditation still in force, ACH and exemption hours are each
+  // an option of their own.
+  const optionOf = (ruleset) => {
+    const o = ruleset.option || '';
+    if (/^standard/.test(o)) return 'standard';
+    if (OPTION_NAMES[o]) return o;
+    return ruleset.alternative ? 'alternative' : 'standard';
+  };
+  // From standard or BFM hours a driver may drive under the new option once within all its limits,
+  // or after a reset rest break (HVNL s 263(1)(a); for BFM, the law before 1 August 2026, which
+  // continues for BFM accreditations in force, s 761, as the NHVR's "Work and rest hours" page
+  // says). From AFM, ACH or exemption hours, only after a reset rest break (s 263(1)(b)).
+  const RESET_OPTIONAL = new Set(['standard', 'bfm']);
 
   // Sheets on different work options. Following Heavy Vehicle National Law ss 262 and 263:
   // - Each sheet is checked against the limits of its own work option, counting the work and
@@ -460,8 +477,8 @@
           if (reset) {
             base = w;
             notes.add(`Changed from ${OPTION_NAMES[from]} to ${OPTION_NAMES[to]} on ${fmtTime(seg.from)} after a reset rest break of ${formatDuration(rest)} (at least 48 continuous hours, HVNL s 263). The ${rs.name} periods are counted from the end of that rest, ${fmtTime(w)}.`);
-          } else if (from === 'standard') {
-            notes.add(`Changed from Standard Hours to ${OPTION_NAMES[to]} on ${fmtTime(seg.from)} without a reset rest break of 48 continuous hours (the rest before driving was ${formatDuration(rest)}). That is allowed only if you meet all the ${rs.name} limits counting your work under Standard Hours (HVNL s 263(1)(a)), so they are checked that way.`);
+          } else if (RESET_OPTIONAL.has(from)) {
+            notes.add(`Changed from ${OPTION_NAMES[from]} to ${OPTION_NAMES[to]} on ${fmtTime(seg.from)} without a reset rest break of 48 continuous hours (the rest before driving was ${formatDuration(rest)}). That is allowed only if you meet all the ${rs.name} limits counting your work under ${OPTION_NAMES[from]} (HVNL s 263(1)(a)${from === 'bfm' ? '; for BFM, the law continuing for accreditations in force, s 761' : ''}), so they are checked that way.`);
           } else {
             let end = w;
             while (end < n && work[end]) end++;
@@ -470,7 +487,7 @@
             result.breaches.push({
               kind: 'change', ruleId: 'option-change', ruleLabel: 'Changing work option', rulesetId: seg.rulesetId,
               start: restStart, end: w, amount: RESET_REST - rest, slots: flagged, severity: null, change: true,
-              message: `Changed from ${before.name} to ${rs.name} and drove at ${fmtTime(w)} without a reset rest break of 48 continuous hours first — the rest before driving was ${formatDuration(rest)} (${formatDuration(RESET_REST - rest)} short). After BFM (alternative compliance hours) a reset rest break is needed before driving under another option (HVNL s 263(1)(b), maximum penalty $4000).`,
+              message: `Changed from ${before.name} to ${rs.name} and drove at ${fmtTime(w)} without a reset rest break of 48 continuous hours first — the rest before driving was ${formatDuration(rest)} (${formatDuration(RESET_REST - rest)} short). After ${OPTION_NAMES[from]} a reset rest break is needed before driving under another option (HVNL s 263(1)(b), maximum penalty $4000).`,
             });
           }
         }
@@ -614,6 +631,24 @@
                 kind: 'longnight', start: s, end, amount, slots: over,
                 ...riskOf(rule, 'work', amount, cum),
                 message: `${formatDuration(cum)} of long/night work in ${range} — the limit is ${formatDuration(rule.maxLongNight)} (${formatDuration(amount)} over).`,
+              });
+            }
+          }
+
+          // Short breaks: rest of under 15 continuous minutes counts towards none of them. Only when
+          // the work in the window is within its limit (otherwise that is the breach).
+          if (rule.breakBlocks && complete && findings.length === firstFinding) {
+            const { block, total } = rule.breakBlocks;
+            const lengths = restLengthsIn(restRuns, s, end); // short breaks can be any rest
+            const sum = lengths.filter((len) => len >= block).reduce((a, b) => a + b, 0);
+            if (sum < total) {
+              const amount = total - sum;
+              const flagged = workSlotsIn(work, s, end);
+              const short = lengths.filter((len) => len < block).length;
+              findings.push({
+                kind: 'rest', inBlocks: true, start: s, end, amount, slots: [flagged[flagged.length - 1] ?? end - 1],
+                severity: grade(ALWAYS_MINOR, amount), escalated: false,
+                message: `${sum ? `${formatDuration(sum)} rest` : 'No rest'} in blocks of at least ${formatDuration(block)} in ${range}${short ? ` (${short} shorter break${short === 1 ? '' : 's'}, which don't count)` : ''} — ${rule.restText} is required (${formatDuration(amount)} short).`,
               });
             }
           }

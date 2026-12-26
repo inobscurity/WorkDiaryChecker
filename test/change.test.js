@@ -62,15 +62,34 @@ const tests = {
     assert.ok(r.breaches.every((b) => b.slots[0] < day(1) || b.rulesetId === 'bfm-solo'));
   },
 
-  'changing from BFM to Standard Hours without a 48-hour rest is a breach'() {
-    // BFM on days 1–2, then Standard Hours from day 3 after only an overnight rest.
-    const slots = record([...bfmDay(6), ...bfmDay(30), [54, 60, 'W'], [60.5, 64, 'W']]);
+  'changing from BFM to Standard Hours without a 48-hour rest is allowed, within the standard limits'() {
+    // BFM on days 1–2, then Standard Hours from day 3 after an overnight rest. From BFM, as from
+    // standard hours, the driver may drive once within every limit of the new option, or after a
+    // reset rest (HVNL s 263(1)(a); the law continuing for BFM accreditations, s 761; NHVR "Work
+    // and rest hours": "Changing from BFM hours").
+    const slots = record([...bfmDay(6), ...bfmDay(30), [54, 59, 'W'], [59.5, 64, 'W']]);
     const r = check(slots, 'bfm-solo', { segments: segments(['bfm-solo', 'bfm-solo', 'standard-solo', 'standard-solo', 'standard-solo', 'standard-solo']) });
-    const change = r.breaches.find((b) => b.ruleId === 'option-change');
-    assert.ok(change, 'expected a change-of-option breach');
-    assert.equal(change.slots[0], H(54));
-    assert.equal(change.severity, null);
-    assert.match(change.message, /263\(1\)\(b\)/);
+    assert.ok(!r.breaches.some((b) => b.ruleId === 'option-change'), 'no change-of-option breach');
+    assert.ok(r.notes.some((n) => /BFM hours to Standard Hours.*263\(1\)\(a\).*s 761/.test(n)), 'says why');
+    // Working beyond a standard limit after the change is still a breach (12 hours in 24).
+    const over = record([...bfmDay(6), ...bfmDay(30), [54, 59, 'W'], [59.5, 64, 'W'], [64.5, 68, 'W']]);
+    const r2 = check(over, 'bfm-solo', { segments: segments(['bfm-solo', 'bfm-solo', 'standard-solo', 'standard-solo', 'standard-solo', 'standard-solo']) });
+    assert.ok(r2.breaches.some((b) => b.ruleId === 'std-24h'), 'over 12 hours in 24 under standard hours');
+  },
+
+  'changing from AFM, ACH or exemption hours without a 48-hour rest is a breach'() {
+    const { RULESETS } = require('../rules.js');
+    for (const kind of ['afm', 'ach', 'exemption']) {
+      RULESETS[`${kind}-t`] = { name: `${kind} test`, option: kind, alternative: kind !== 'exemption', rules: RULESETS['bfm-solo'].rules };
+      const slots = record([...bfmDay(6), ...bfmDay(30), [54, 59, 'W'], [59.5, 64, 'W']]);
+      const r = check(slots, `${kind}-t`, { segments: segments([`${kind}-t`, `${kind}-t`, 'standard-solo', 'standard-solo', 'standard-solo', 'standard-solo']) });
+      const change = r.breaches.find((b) => b.ruleId === 'option-change');
+      assert.ok(change, `${kind}: expected a change-of-option breach`);
+      assert.equal(change.slots[0], H(54));
+      assert.equal(change.severity, null);
+      assert.match(change.message, /263\(1\)\(b\)/);
+      delete RULESETS[`${kind}-t`];
+    }
   },
 
   'changing from BFM to Standard Hours after a 48-hour rest is fine, and counting starts again'() {
