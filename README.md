@@ -94,7 +94,7 @@ rest covering midnight to 6am on two days in a row.
 
 Time is counted as on the NHVR "Counting time" page: periods under 24 hours from the end of any
 rest break; longer periods from the end of the major rest break that period requires (7 hours for
-24 hours, 24 hours for 7 days, a night rest break for 14 days, 24 hours for BFM solo 14 days,
+24 hours, 24 hours for 7 days, a night rest break for 14 days, 24 hours or a night rest break for BFM solo 14 days,
 and so on — the longest major rest break the period requires, HVNL s 247), or from the end of any
 rest break if it hasn't been taken. A later major rest break inside a 24-hour period does not
 reset it, so the tests include the NHVR's worked example (12 hours by 7:45pm means no work until
