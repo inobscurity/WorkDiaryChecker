@@ -589,7 +589,12 @@
           Object.assign(f, riskOf(rule, 'work', f.amount, f.total));
         }
       } else {
-        for (const s of windowStarts(runsFor(rule), rule, n)) {
+        // `opts.alsoFrom`: further period starts to judge as well (used to ask whether one period
+        // would be short anyway).
+        const starts = windowStarts(runsFor(rule), rule, n);
+        for (const x of opts.alsoFrom || []) if (x >= 0 && x < n && !starts.includes(x)) starts.push(x);
+        starts.sort((x, y) => x - y);
+        for (const s of starts) {
           const end = s + rule.period;
           const complete = end <= knownEnd;
           const firstFinding = findings.length;
@@ -880,6 +885,27 @@
     return null;
   }
 
+  // Rest the driver can no longer make up, in a period that began before `from` (a 7-day period
+  // already short of night rests, say), is a breach whatever they do now; starting work doesn't
+  // cause it, so it doesn't stop a start. `settled(slots, ruleset, from)` returns a filter that
+  // keeps the breaches work after `from` causes or makes worse: a rest or night rest shortfall is
+  // dropped when the same period is just as short with rest from `from` on. Work limits are never
+  // dropped: more work always counts.
+  function settled(slots, rulesetId, from, opts = {}) {
+    const base = slots.map((v, i) => (i < from ? v : 'R'));
+    const memo = new Map();
+    const anyway = (b) => {
+      const k = `${b.ruleId}|${b.kind}|${b.start}|${b.end}|${b.message}`;
+      if (!memo.has(k)) {
+        memo.set(k, check(base, rulesetId, { ...opts, only: b.ruleId, alsoFrom: [b.start] }).breaches
+          .some((x) => x.kind === b.kind && x.start === b.start && x.end === b.end && x.message === b.message));
+      }
+      return memo.get(k);
+    };
+    return (breaches) => breaches.filter((b) => !((b.kind === 'rest' || b.kind === 'night') && anyway(b)));
+  }
+  const caused = (breaches, keep) => (keep ? keep(breaches) : breaches);
+
   // How long the driver can keep working from slot `from`, rule by rule, if they work without a
   // break and then rest. For each rule that would be breached within the record, returns the
   // slot where work has to stop (`from` if continuing at all would breach it) and the kind of
@@ -892,7 +918,9 @@
     const out = [];
     // A driver who is over a limit right now has to stop now, even if the period that was
     // breached has ended and a new one would allow more work.
-    const overNow = check(trial(0), rulesetId, opts).breaches.filter((b) => b.slots.includes(from - 1));
+    // Rest already beyond making up (see `settled`) isn't a reason to stop: more work doesn't add to it.
+    const anyway = settled(slots, rulesetId, from, opts);
+    const overNow = caused(check(trial(0), rulesetId, opts).breaches, anyway).filter((b) => b.slots.includes(from - 1));
     for (const rule of ruleset.rules) {
       const current = overNow.find((b) => b.ruleId === rule.id);
       if (current) {
@@ -900,7 +928,7 @@
         continue;
       }
       // A breach caused by the extra work: it marks at least one of the new work slots.
-      const firstBreach = (k) => check(trial(k), rulesetId, { ...opts, only: rule.id }).breaches
+      const firstBreach = (k) => caused(check(trial(k), rulesetId, { ...opts, only: rule.id }).breaches, anyway)
         .find((b) => b.slots.some((i) => i >= from && i < from + k));
       const last = firstBreach(n - from);
       if (!last) continue;
@@ -930,9 +958,10 @@
   function earliestStart(slots, rulesetId, from, opts = {}) {
     const n = slots.length;
     const step = Math.max(1, opts.step || 1);
+    const anyway = settled(slots, rulesetId, from, opts);
     const ok = (t) => {
       const trial = slots.map((v, i) => (i < from ? v : i === t ? 'W' : 'R'));
-      return !check(trial, rulesetId, opts).breaches.some((b) => b.slots.includes(t));
+      return !caused(check(trial, rulesetId, opts).breaches, anyway).some((b) => b.slots.includes(t));
     };
     const start = Math.max(from, 0);
     for (let t = start; t < n; t += step) {
@@ -1099,6 +1128,6 @@
 
   return {
     SLOT_MINUTES, SLOTS_PER_DAY, RULESETS, H, PERSONAL_REASONS, personalUse, checkPersonal,
-    check, plan, earliestStart, nextRests, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
+    check, plan, earliestStart, settled, caused, nextRests, priorKey, RESET_REST, windowStarts, findRestRuns, describeRule, formatDuration, formatPeriod, ruleLabel,
   };
 });
